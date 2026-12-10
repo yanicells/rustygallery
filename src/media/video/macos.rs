@@ -9,8 +9,8 @@ use std::{
 use block2::RcBlock;
 use objc2::{rc::Retained, MainThreadMarker};
 use objc2_av_foundation::{
-    AVPlayer, AVPlayerActionAtItemEnd, AVPlayerItem, AVPlayerItemStatus, AVPlayerStatus,
-    AVPlayerTimeControlStatus, AVURLAsset,
+    AVMediaTypeVideo, AVPlayer, AVPlayerActionAtItemEnd, AVPlayerItem, AVPlayerItemStatus,
+    AVPlayerStatus, AVPlayerTimeControlStatus, AVURLAsset,
 };
 use objc2_core_media::{kCMTimeZero, CMTime};
 use objc2_foundation::NSURL;
@@ -332,9 +332,9 @@ impl VideoPlayer {
     }
 
     fn poll_native(&mut self) {
+        let native = self.native.as_ref().unwrap();
         // SAFETY: Status reads on the owning main thread.
-        let failure = unsafe {
-            let native = self.native.as_ref().unwrap();
+        let failure = native.item_end.take_failure().or_else(|| unsafe {
             (native.item.status() == AVPlayerItemStatus::Failed
                 || native.player.status() == AVPlayerStatus::Failed)
                 .then(|| {
@@ -345,7 +345,7 @@ impl VideoPlayer {
                         .map(|e| e.localizedDescription().to_string())
                         .unwrap_or_else(|| "AVFoundation could not play this video.".into())
                 })
-        };
+        });
         if let Some(error) = failure {
             self.fail(error);
             return;
@@ -364,6 +364,12 @@ impl VideoPlayer {
         // SAFETY: Main-thread item reads.
         let (status, duration) = unsafe { (native.item.status(), native.item.duration()) };
         if status != AVPlayerItemStatus::ReadyToPlay {
+            return false;
+        }
+        // Without one (audio-only, FFV1, AV1 without a decoder) the layer
+        // would never show a frame.
+        if !has_playable_video(&native.item) {
+            self.fail("This file has no video track that macOS can play.".into());
             return false;
         }
         self.ready = true;
@@ -466,6 +472,28 @@ fn file_url(path: &Path) -> Result<Retained<NSURL>, String> {
             None,
         )
     })
+}
+
+/// True when the ready `item` has a video track this Mac can decode.
+///
+/// `isPlayable` is deprecated since macOS 13 in favor of async loading. A
+/// ReadyToPlay item has loaded its tracks, but not explicitly each track's
+/// `playable` key, so this read may block while AVFoundation loads it. For
+/// local files that is effectively instant, and the async API would add a
+/// callback and a state for little gain.
+fn has_playable_video(item: &AVPlayerItem) -> bool {
+    // SAFETY: Main-thread reads of a ready item's tracks; the media type
+    // constant is a static AVFoundation defines.
+    unsafe {
+        let Some(video) = AVMediaTypeVideo else {
+            return false;
+        };
+        item.tracks().iter().any(|track| {
+            track
+                .assetTrack()
+                .is_some_and(|asset| asset.isPlayable() && &*asset.mediaType() == video)
+        })
+    }
 }
 
 fn finite_seconds(time: CMTime) -> Option<f64> {

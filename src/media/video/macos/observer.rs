@@ -5,7 +5,7 @@ use std::{
     ptr::NonNull,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
 };
 
@@ -16,9 +16,12 @@ use objc2::{
     runtime::{AnyObject, ProtocolObject},
     AnyThread, DefinedClass, Message,
 };
-use objc2_av_foundation::{AVPlayerItem, AVPlayerItemDidPlayToEndTimeNotification};
+use objc2_av_foundation::{
+    AVPlayerItem, AVPlayerItemDidPlayToEndTimeNotification,
+    AVPlayerItemFailedToPlayToEndTimeErrorKey, AVPlayerItemFailedToPlayToEndTimeNotification,
+};
 use objc2_foundation::{
-    NSKeyValueObservingOptions, NSNotification, NSNotificationCenter, NSObject,
+    NSError, NSKeyValueObservingOptions, NSNotification, NSNotificationCenter, NSObject,
     NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSOperationQueue, NSString,
 };
 
@@ -117,43 +120,84 @@ impl Drop for Observation {
     }
 }
 
-/// Records AVFoundation's "played to end" notification, which also covers
-/// videos whose duration is unknown, and wakes the owner. Removed on drop.
+/// Records how playback of an item stopped short of a pause: AVFoundation's
+/// "played to end" notification, which also covers videos whose duration is
+/// unknown, and "failed to play to end", which a mid-playback decode error
+/// posts while the item's status stays ready. Each wakes the owner. Removed
+/// on drop.
 pub(super) struct ItemEnd {
-    token: Retained<ProtocolObject<dyn NSObjectProtocol>>,
+    tokens: [Retained<ProtocolObject<dyn NSObjectProtocol>>; 2],
     reached: Arc<AtomicBool>,
+    failure: Arc<Mutex<Option<String>>>,
 }
 
 impl ItemEnd {
     pub(super) fn new(item: &AVPlayerItem, wake: Wake) -> Self {
         let reached = Arc::new(AtomicBool::new(false));
-        let flag = reached.clone();
+        let failure = Arc::new(Mutex::new(None));
+        let (flag, end_wake) = (reached.clone(), wake.clone());
         let ended = RcBlock::new(move |_: NonNull<NSNotification>| {
             flag.store(true, Ordering::Release);
+            end_wake();
+        });
+        let message = failure.clone();
+        let failed = RcBlock::new(move |notification: NonNull<NSNotification>| {
+            // SAFETY: The center passes a live notification for this call.
+            let error = unsafe { notification.as_ref() }
+                .userInfo()
+                .and_then(|info| {
+                    // SAFETY: AVFoundation documents an NSError under this key.
+                    info.objectForKey(unsafe { AVPlayerItemFailedToPlayToEndTimeErrorKey })
+                })
+                .and_then(|error| error.downcast::<NSError>().ok())
+                .map(|error| error.localizedDescription().to_string());
+            if let Ok(mut message) = message.lock() {
+                *message = Some(error.unwrap_or_else(|| "Playback stopped unexpectedly.".into()));
+            }
             wake();
         });
-        // SAFETY: The block only touches Send + Sync captures, and the main
-        // queue runs it on the thread that adds and removes the observer.
-        let token = unsafe {
-            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
-                Some(AVPlayerItemDidPlayToEndTimeNotification),
-                Some(item),
-                Some(&NSOperationQueue::mainQueue()),
-                &ended,
-            )
+        // SAFETY: The blocks only touch Send + Sync captures, and the main
+        // queue runs them on the thread that adds and removes the observers.
+        let tokens = unsafe {
+            let center = NSNotificationCenter::defaultCenter();
+            let queue = NSOperationQueue::mainQueue();
+            [
+                (AVPlayerItemDidPlayToEndTimeNotification, &ended),
+                (AVPlayerItemFailedToPlayToEndTimeNotification, &failed),
+            ]
+            .map(|(name, block)| {
+                center.addObserverForName_object_queue_usingBlock(
+                    Some(name),
+                    Some(item),
+                    Some(&queue),
+                    block,
+                )
+            })
         };
-        Self { token, reached }
+        Self {
+            tokens,
+            reached,
+            failure,
+        }
     }
 
     /// True once per time playback reached the end.
     pub(super) fn take_reached(&self) -> bool {
         self.reached.swap(false, Ordering::AcqRel)
     }
+
+    /// The error that stopped playback before the end, if any.
+    pub(super) fn take_failure(&self) -> Option<String> {
+        self.failure.lock().ok()?.take()
+    }
 }
 
 impl Drop for ItemEnd {
     fn drop(&mut self) {
-        // SAFETY: A token `new` received from this center.
-        unsafe { NSNotificationCenter::defaultCenter().removeObserver(self.token.as_ref()) };
+        let center = NSNotificationCenter::defaultCenter();
+        for token in &self.tokens {
+            // SAFETY: A token `new` received from this center.
+            unsafe { center.removeObserver(token.as_ref()) };
+        }
     }
 }
