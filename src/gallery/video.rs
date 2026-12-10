@@ -5,18 +5,16 @@ use std::{
     time::Duration,
 };
 
-use gpui::{Context, Task, Window};
+use gpui::{Context, Task};
 
 use crate::media::{
     video::{PlaybackState, VideoPlayer},
     Entry, MediaKind,
 };
 
-use super::{
-    Gallery, VideoMute, VideoSeekBack, VideoSeekForward, VideoTogglePlayback, VideoVolumeDown,
-    VideoVolumeUp,
-};
+use super::Gallery;
 
+mod controls;
 mod view;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -189,140 +187,6 @@ impl Gallery {
             }
         }));
     }
-
-    pub(super) fn toggle_video_playback(&mut self, cx: &mut Context<Self>) {
-        if self.player_shortcuts_blocked()
-            || self.selected_video_path().is_none()
-            || !self.prefs.video_inline
-        {
-            return;
-        }
-        let retry = self
-            .video
-            .player
-            .as_ref()
-            .is_none_or(|player| matches!(player.snapshot().state, PlaybackState::Failed));
-        if retry {
-            self.prepare_video(cx);
-        }
-        if let Some(player) = self.video.player.as_mut() {
-            player.toggle_playback();
-            self.video.play_requested = !self.video.play_requested;
-        }
-        cx.notify();
-    }
-
-    fn seek_video(&mut self, seconds: f64, cx: &mut Context<Self>) {
-        if self.player_shortcuts_blocked() || self.selected_video_path().is_none() {
-            return;
-        }
-        if let Some(player) = self.video.player.as_mut() {
-            if let Some(target) = seek_target(seconds, player.snapshot().duration) {
-                player.seek(target);
-                cx.notify();
-            }
-        }
-    }
-
-    fn seek_video_by(&mut self, delta: f64, cx: &mut Context<Self>) {
-        if let Some(player) = &self.video.player {
-            self.seek_video(player.snapshot().position + delta, cx);
-        }
-    }
-
-    fn set_video_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
-        if self.player_shortcuts_blocked()
-            || self.selected_video_path().is_none()
-            || !volume.is_finite()
-        {
-            return;
-        }
-        self.video.volume = volume.clamp(0.0, 1.0);
-        if let Some(player) = self
-            .video
-            .player
-            .as_mut()
-            .filter(|player| player.snapshot().state != PlaybackState::Failed)
-        {
-            player.set_volume(self.video.volume);
-        }
-        cx.notify();
-    }
-
-    pub(super) fn change_video_volume(&mut self, delta: f32, cx: &mut Context<Self>) {
-        self.set_video_volume(self.video.volume + delta, cx);
-    }
-
-    fn toggle_video_mute(&mut self, cx: &mut Context<Self>) {
-        if self.player_shortcuts_blocked() || self.selected_video_path().is_none() {
-            return;
-        }
-        self.video.muted = !self.video.muted;
-        if let Some(player) = self.video.player.as_mut().filter(|player| {
-            player.snapshot().state != PlaybackState::Failed
-                && player.snapshot().muted != self.video.muted
-        }) {
-            player.toggle_mute();
-        }
-        cx.notify();
-    }
-
-    pub(super) fn video_toggle_playback(
-        &mut self,
-        _: &VideoTogglePlayback,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.toggle_video_playback(cx);
-    }
-
-    pub(super) fn video_seek_back(
-        &mut self,
-        _: &VideoSeekBack,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.seek_video_by(-5.0, cx);
-    }
-
-    pub(super) fn video_seek_forward(
-        &mut self,
-        _: &VideoSeekForward,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.seek_video_by(5.0, cx);
-    }
-
-    pub(super) fn video_mute(&mut self, _: &VideoMute, _: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_video_mute(cx);
-    }
-
-    pub(super) fn video_volume_up(
-        &mut self,
-        _: &VideoVolumeUp,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.change_video_volume(0.05, cx);
-    }
-
-    pub(super) fn video_volume_down(
-        &mut self,
-        _: &VideoVolumeDown,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.change_video_volume(-0.05, cx);
-    }
-}
-
-fn seek_target(seconds: f64, duration: Option<f64>) -> Option<f64> {
-    if !seconds.is_finite() {
-        return None;
-    }
-    let end = duration.filter(|value| value.is_finite() && *value >= 0.0);
-    Some(seconds.max(0.0).min(end.unwrap_or(f64::MAX)))
 }
 
 pub(super) fn opens_inline(kind: MediaKind, video_inline: bool) -> bool {
@@ -335,7 +199,7 @@ pub(super) fn slideshow_eligible(entry: &Entry) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{opens_inline, seek_target, slideshow_eligible, SessionId};
+    use super::{opens_inline, slideshow_eligible, SessionId};
     use crate::media::{Entry, MediaItem, MediaKind};
 
     #[test]
@@ -378,15 +242,5 @@ mod tests {
         assert!(!first.is_current(Some(&first), Some(other.path.as_path())));
         assert!(!first.is_current(None, Some(first.path.as_path())));
         assert!(!first.is_current(Some(&first), None));
-    }
-
-    #[test]
-    fn seeking_rejects_invalid_values_and_clamps_to_known_duration() {
-        assert_eq!(seek_target(f64::NAN, Some(10.0)), None);
-        assert_eq!(seek_target(f64::INFINITY, Some(10.0)), None);
-        assert_eq!(seek_target(-5.0, Some(10.0)), Some(0.0));
-        assert_eq!(seek_target(15.0, Some(10.0)), Some(10.0));
-        assert_eq!(seek_target(5.0, None), Some(5.0));
-        assert_eq!(seek_target(5.0, Some(f64::NAN)), Some(5.0));
     }
 }
