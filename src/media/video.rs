@@ -69,6 +69,9 @@ impl VideoPlayer {
     pub(crate) fn snapshot(&self) -> &VideoSnapshot {
         &self.snapshot
     }
+    pub(crate) fn is_scrubbing(&self) -> bool {
+        false
+    }
     pub(crate) fn wants_playback(&self) -> bool {
         false
     }
@@ -76,6 +79,9 @@ impl VideoPlayer {
     pub(crate) fn play(&mut self) {}
     pub(crate) fn pause(&mut self) {}
     pub(crate) fn seek(&mut self, _: f64) {}
+    pub(crate) fn scrub(&mut self, _: f64) {}
+    pub(crate) fn end_scrub(&mut self) {}
+    pub(crate) fn cancel_scrub(&mut self) {}
     pub(crate) fn set_volume(&mut self, _: f32) {}
     pub(crate) fn set_muted(&mut self, _: bool) {}
     pub(crate) fn dispose(&mut self) {}

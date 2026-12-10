@@ -297,7 +297,11 @@ impl Gallery {
         gallery._activation = Some(cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.show_playback(cx);
-            } else if crate::app::is_hidden() {
+                return;
+            }
+            // A release in another app never reaches the seek bar.
+            this.cancel_video_scrub();
+            if crate::app::is_hidden() {
                 this.hide_playback(cx);
             }
         }));

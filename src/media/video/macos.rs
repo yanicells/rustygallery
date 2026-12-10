@@ -113,35 +113,83 @@ impl VideoPlayer {
         &self.snapshot
     }
 
+    pub(crate) fn is_scrubbing(&self) -> bool {
+        self.chase.is_scrubbing()
+    }
+
     /// True from Play until a pause, the end or a failure, including while
-    /// loading, seeking or stalled.
+    /// loading, seeking, stalled or paused by a drag that resumes on release.
+    /// The Play/Pause label and a reopen of the same clip both follow it.
     pub(crate) fn wants_playback(&self) -> bool {
-        self.wants_playback
+        self.wants_playback || self.chase.resumes_after_scrub()
     }
 
     pub(crate) fn toggle_playback(&mut self) {
-        if self.wants_playback {
+        if self.wants_playback() {
             self.pause();
         } else {
             self.play();
         }
     }
 
+    /// Play, pause and seek commands end any drag, so a release that never
+    /// arrived can't resume playback later.
     pub(crate) fn play(&mut self) {
+        self.chase.cancel_scrub();
+        self.start_playback();
+    }
+
+    pub(crate) fn pause(&mut self) {
+        self.chase.cancel_scrub();
+        self.stop_playback();
+    }
+
+    /// Exact seek. The newest target wins; see `SeekChase` for coalescing.
+    pub(crate) fn seek(&mut self, seconds: f64) {
+        self.chase.cancel_scrub();
+        self.seek_to(seconds);
+    }
+
+    /// Follows a drag: pauses on the first call, then chases `seconds`.
+    pub(crate) fn scrub(&mut self, seconds: f64) {
+        if self.native.is_none() || !self.ready {
+            return;
+        }
+        if self.chase.begin_scrub(self.wants_playback) {
+            self.stop_playback();
+        }
+        self.seek_to(seconds);
+    }
+
+    /// Ends a drag. The last chased seek is exact; playback resumes after it
+    /// lands if it was playing when the drag began, unless it ended there.
+    pub(crate) fn end_scrub(&mut self) {
+        if self.chase.end_scrub() {
+            self.start_playback();
+        }
+    }
+
+    /// Drops a drag without resuming, for when its release may never arrive
+    /// (the window lost focus mid-drag).
+    pub(crate) fn cancel_scrub(&mut self) {
+        self.chase.cancel_scrub();
+    }
+
+    fn start_playback(&mut self) {
         if self.native.is_none() {
             return;
         }
         self.wants_playback = true;
         if self.chase.ended() {
             // Replays from the start once that seek lands.
-            self.seek(0.0);
+            self.seek_to(0.0);
         } else if self.ready && !self.chase.busy() {
             self.resume();
         }
         self.derive_state();
     }
 
-    pub(crate) fn pause(&mut self) {
+    fn stop_playback(&mut self) {
         self.wants_playback = false;
         if let Some(native) = &self.native {
             // SAFETY: NativePlayer is confined to this main-thread backend.
@@ -150,8 +198,7 @@ impl VideoPlayer {
         self.derive_state();
     }
 
-    /// Exact seek. The newest target wins; see the type docs for coalescing.
-    pub(crate) fn seek(&mut self, seconds: f64) {
+    fn seek_to(&mut self, seconds: f64) {
         let Some(target) = bounded_seek(seconds, self.snapshot.duration) else {
             return;
         };
@@ -346,7 +393,10 @@ impl VideoPlayer {
         match self.chase.land(id, self.snapshot.duration) {
             Some(Landed::Next) => self.issue_next_seek(),
             Some(Landed::Ended) => {
-                self.wants_playback = false;
+                // Pause now instead of relying on AVFoundation's pause at the
+                // item's end, which comes a moment after the seek lands. A
+                // drag stays open, so it can still move back from the end.
+                self.stop_playback();
                 if let Some(end) = self.snapshot.duration {
                     self.snapshot.position = end;
                 }

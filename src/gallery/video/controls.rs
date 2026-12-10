@@ -1,5 +1,5 @@
-//! User commands on the inline player: play/pause, seeks, volume and mute,
-//! plus the keyboard actions that trigger them.
+//! User commands on the inline player: play/pause, seeks, scrubbing, volume
+//! and mute, plus the keyboard actions that trigger them.
 
 use gpui::{Context, Window};
 
@@ -31,13 +31,41 @@ impl Gallery {
         cx.notify();
     }
 
-    pub(super) fn seek_video(&mut self, seconds: f64, cx: &mut Context<Self>) {
+    fn seek_video(&mut self, seconds: f64, cx: &mut Context<Self>) {
         if self.player_shortcuts_blocked() || self.selected_video_path().is_none() {
             return;
         }
         if let Some(player) = self.video.player.as_mut() {
             player.seek(seconds);
             cx.notify();
+        }
+    }
+
+    /// Timeline drag: chases `fraction` of the duration while the button is held.
+    pub(super) fn scrub_video(&mut self, fraction: f64, cx: &mut Context<Self>) {
+        if self.player_shortcuts_blocked() || self.selected_video_path().is_none() {
+            return;
+        }
+        if let Some(player) = self.video.player.as_mut() {
+            if let Some(duration) = player.snapshot().duration {
+                player.scrub(duration * fraction);
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn end_video_scrub(&mut self, cx: &mut Context<Self>) {
+        if let Some(player) = self.video.player.as_mut().filter(|p| p.is_scrubbing()) {
+            player.end_scrub();
+            cx.notify();
+        }
+    }
+
+    /// Drops a drag whose release may never arrive, such as when the window
+    /// loses focus mid-drag. The video stays paused where the drag left it.
+    pub(in crate::gallery) fn cancel_video_scrub(&mut self) {
+        if let Some(player) = self.video.player.as_mut() {
+            player.cancel_scrub();
         }
     }
 

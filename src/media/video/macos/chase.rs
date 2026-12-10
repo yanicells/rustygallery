@@ -1,18 +1,20 @@
-//! Seek and end-of-video bookkeeping for `VideoPlayer`, kept free of
+//! Seek, scrub and end-of-video bookkeeping for `VideoPlayer`, kept free of
 //! native calls so the rules can be tested.
 
 /// A stop this close to the end counts as having played through.
 const END_SLOP: f64 = 0.05;
 
 /// Exact seeks are coalesced: at most one is in flight, and when it lands the
-/// newest requested target (if any) is issued next, so a burst of seeks never
-/// cancels one that is about to land.
+/// newest requested target (if any) is issued next. Dragging therefore chases
+/// the pointer without ever cancelling a seek that is about to land.
 #[derive(Default)]
 pub(super) struct SeekChase {
     last_id: u64,
     in_flight: Option<(u64, f64)>,
     pending: Option<f64>,
     ended: bool,
+    /// While dragging: whether playback resumes when the drag ends.
+    scrub_resume: Option<bool>,
 }
 
 /// What a landed seek leaves to do.
@@ -89,6 +91,37 @@ impl SeekChase {
     pub(super) fn ended(&self) -> bool {
         self.ended
     }
+
+    /// Starts a drag unless one is running. True when it just started.
+    pub(super) fn begin_scrub(&mut self, playing: bool) -> bool {
+        let first = self.scrub_resume.is_none();
+        if first {
+            self.scrub_resume = Some(playing);
+        }
+        first
+    }
+
+    /// True while a drag will resume playback on release: it was playing
+    /// when the drag began, and the drag is not at the end of the video.
+    pub(super) fn resumes_after_scrub(&self) -> bool {
+        self.scrub_resume == Some(true) && !self.ended
+    }
+
+    /// Ends a drag. True when playback should resume (see `resumes_after_scrub`).
+    pub(super) fn end_scrub(&mut self) -> bool {
+        let resume = self.resumes_after_scrub();
+        self.scrub_resume = None;
+        resume
+    }
+
+    /// Drops a drag without resuming playback.
+    pub(super) fn cancel_scrub(&mut self) {
+        self.scrub_resume = None;
+    }
+
+    pub(super) fn is_scrubbing(&self) -> bool {
+        self.scrub_resume.is_some()
+    }
 }
 
 #[cfg(test)]
@@ -123,6 +156,50 @@ mod tests {
         assert_eq!(chase.issue(), None);
         assert!(chase.request(4.0, END), "seeking back leaves the end");
         assert!(!chase.ended());
+    }
+
+    #[test]
+    fn a_drag_that_ends_at_the_end_does_not_resume() {
+        let mut chase = SeekChase::default();
+        assert!(chase.begin_scrub(true));
+        assert!(!chase.begin_scrub(false), "one drag at a time");
+        chase.request(10.0, END);
+        chase.issue();
+        chase.land(1, END);
+        assert!(!chase.end_scrub());
+
+        // Released before the last seek lands: resume is asked for, and the
+        // landing at the end then stops playback instead.
+        let mut chase = SeekChase::default();
+        chase.begin_scrub(true);
+        chase.request(10.0, END);
+        chase.issue();
+        assert!(chase.end_scrub());
+        assert_eq!(chase.land(1, END), Some(Landed::Ended));
+    }
+
+    #[test]
+    fn a_drag_of_a_playing_video_still_counts_as_playing_until_the_end() {
+        let mut chase = SeekChase::default();
+        chase.begin_scrub(true);
+        assert!(chase.resumes_after_scrub());
+        chase.request(10.0, END);
+        chase.issue();
+        chase.land(1, END);
+        assert!(!chase.resumes_after_scrub(), "not once it reaches the end");
+        let mut chase = SeekChase::default();
+        chase.begin_scrub(false);
+        assert!(!chase.resumes_after_scrub());
+    }
+
+    #[test]
+    fn a_cancelled_drag_never_resumes() {
+        let mut chase = SeekChase::default();
+        chase.begin_scrub(true);
+        chase.cancel_scrub();
+        assert!(!chase.is_scrubbing());
+        assert!(!chase.end_scrub(), "a lost release can't resume later");
+        assert!(chase.begin_scrub(false), "the next press starts a new drag");
     }
 
     #[test]
