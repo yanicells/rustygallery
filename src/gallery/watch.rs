@@ -7,7 +7,7 @@ use gpui::{prelude::*, Context};
 
 use crate::media::listing_stamp;
 
-use super::Gallery;
+use super::{video::VideoClose, Gallery};
 
 struct WatchSnapshot {
     generation: u64,
@@ -78,6 +78,7 @@ impl Gallery {
                         .map(|e| e.path().to_path_buf())
                         .unwrap_or_else(|| this.folder.clone());
                     let open = this.selected.is_some();
+                    this.close_video(VideoClose::Reopen);
                     this.reload_listing(this.folder.clone(), focus, open, cx);
                     true
                 })

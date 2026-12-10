@@ -9,6 +9,8 @@ use crate::gallery::{
 };
 use crate::media::video::PlaybackState;
 
+use super::VideoClose;
+
 impl Gallery {
     pub(in crate::gallery) fn toggle_video_playback(&mut self, cx: &mut Context<Self>) {
         if self.player_shortcuts_blocked()
@@ -23,6 +25,7 @@ impl Gallery {
             .as_ref()
             .is_none_or(|player| matches!(player.snapshot().state, PlaybackState::Failed));
         if retry {
+            self.close_video(VideoClose::Reopen);
             self.prepare_video(cx);
         }
         if let Some(player) = self.video.player.as_mut() {

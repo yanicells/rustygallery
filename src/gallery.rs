@@ -43,7 +43,7 @@ use density::Density;
 use loading::ThumbRequests;
 use ops::{Clip, CollisionAsk, Toast};
 use sort::SortKey;
-use video::VideoViewState;
+use video::{VideoClose, VideoViewState};
 use viewer::ViewerState;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -481,7 +481,7 @@ impl Gallery {
         let Some(entry) = self.entries.get(index).cloned() else {
             return;
         };
-        self.dispose_video();
+        self.close_video(VideoClose::Leave);
         self.focused = Some(index);
         // Opening is not selecting: a leftover check would outlive the viewer
         // and become the target of the next trash or move.
@@ -552,11 +552,18 @@ impl Gallery {
             return;
         }
         if self.selected.is_some() {
-            self.reset_viewer(cx);
-            self.selected = None;
-            self.stop_slideshow();
-            cx.notify();
+            self.dismiss_viewer(cx);
         }
+    }
+
+    /// Closes the viewer back to the grid (Esc or a Close button). The next
+    /// open of any video starts from the top.
+    fn dismiss_viewer(&mut self, cx: &mut Context<Self>) {
+        self.close_video(VideoClose::Leave);
+        self.reset_viewer(cx);
+        self.selected = None;
+        self.stop_slideshow();
+        cx.notify();
     }
 
     fn open_focused(&mut self, _: &OpenFocused, _: &mut Window, cx: &mut Context<Self>) {
@@ -970,6 +977,7 @@ impl Gallery {
         }
         if let Some(s) = self.selected {
             if !vis.contains(&s) {
+                self.close_video(VideoClose::Leave);
                 self.reset_viewer(cx);
                 self.selected = None;
                 self.stop_slideshow();
@@ -1040,7 +1048,7 @@ impl Gallery {
         }) else {
             return;
         };
-        self.dispose_video();
+        self.close_video(VideoClose::Suspend);
         self.stop_slideshow();
         cx.open_with_system(&path);
         cx.notify();
@@ -1060,7 +1068,7 @@ impl Gallery {
         self.prefs.video_inline = !self.prefs.video_inline;
         self.prefs.save();
         if !self.prefs.video_inline && self.selected_video_path().is_some() {
-            self.dispose_video();
+            self.close_video(VideoClose::Leave);
             self.selected = None;
             self.reset_viewer(cx);
             self.stop_slideshow();

@@ -39,6 +39,43 @@ impl SessionId {
 /// is ready. A later frame still shows natively; only the overlay goes early.
 const FIRST_FRAME_WAIT: Duration = Duration::from_secs(5);
 
+/// Where the last closed player stood, so reopening the same video (after a
+/// folder refresh, hide/show, the system player or Retry) continues from there.
+#[derive(Debug, PartialEq)]
+struct Resume {
+    path: PathBuf,
+    position: f64,
+    playing: bool,
+}
+
+/// What happens to the open video's position when its player closes.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum VideoClose {
+    /// The same clip reopens right away (folder refresh, Retry): keep the
+    /// position and whether it was playing.
+    Reopen,
+    /// The clip comes back on Play (window hidden, handed to the system
+    /// player): keep the position, paused.
+    Suspend,
+    /// The clip goes away (Esc, Close, filtered or unstarred, inline video
+    /// off, another item opened): forget the position.
+    Leave,
+}
+
+/// The position kept after `close`: the live player's (`live`), or with none
+/// left, one an earlier close kept (`saved`).
+fn kept_position(close: VideoClose, live: Option<Resume>, saved: Option<Resume>) -> Option<Resume> {
+    let kept = live.or(saved);
+    match close {
+        VideoClose::Reopen => kept,
+        VideoClose::Suspend => kept.map(|resume| Resume {
+            playing: false,
+            ..resume
+        }),
+        VideoClose::Leave => None,
+    }
+}
+
 pub(super) struct VideoViewState {
     generation: u64,
     identity: Option<SessionId>,
@@ -59,6 +96,7 @@ pub(super) struct VideoViewState {
     // The only copy of the audio settings; each new player gets them.
     volume: f32,
     muted: bool,
+    resume: Option<Resume>,
 }
 
 impl Default for VideoViewState {
@@ -76,6 +114,7 @@ impl Default for VideoViewState {
             rendered: VideoSnapshot::default(),
             volume: 1.0,
             muted: false,
+            resume: None,
         }
     }
 }
@@ -122,6 +161,23 @@ impl Gallery {
         self.selected_video_path().is_some() && self.video_layer_wanted()
     }
 
+    /// Closes the player for `close`, keeping where it stood only when the
+    /// same clip comes back (see `kept_position`).
+    pub(super) fn close_video(&mut self, close: VideoClose) {
+        let live = self
+            .video
+            .player
+            .as_ref()
+            .zip(self.video.identity.as_ref())
+            .map(|(player, identity)| Resume {
+                path: identity.path.clone(),
+                position: player.snapshot().position,
+                playing: player.wants_playback(),
+            });
+        self.video.resume = kept_position(close, live, self.video.resume.take());
+        self.dispose_video();
+    }
+
     /// Removes the native layer, then releases audio and the player.
     pub(super) fn dispose_video(&mut self) {
         self.video.generation += 1;
@@ -138,12 +194,20 @@ impl Gallery {
         self.video.first_frame_wait = None;
     }
 
-    /// Hiding retains the selection, but reopening native playback requires Play.
+    /// Hiding retains the selection and position, but reopening native
+    /// playback requires Play.
     pub(crate) fn hide_playback(&mut self, cx: &mut Context<Self>) {
         self.playback_hidden = true;
         self.stop_slideshow();
-        self.dispose_video();
+        self.close_video(VideoClose::Suspend);
         cx.notify();
+    }
+
+    /// Drops a saved position unless `selected` is the video it belongs to,
+    /// so passing through a photo or another video starts this one over.
+    pub(super) fn keep_video_position_for(&mut self, selected: Option<&Path>) {
+        let resume = self.video.resume.take();
+        self.video.resume = resume.filter(|resume| Some(resume.path.as_path()) == selected);
     }
 
     pub(crate) fn show_playback(&mut self, cx: &mut Context<Self>) {
@@ -162,6 +226,11 @@ impl Gallery {
         if !self.prefs.video_inline || self.playback_hidden {
             return;
         }
+        let resume = self
+            .video
+            .resume
+            .take()
+            .filter(|resume| resume.path == path);
         let identity = SessionId {
             path,
             generation: self.video.generation,
@@ -175,6 +244,13 @@ impl Gallery {
             Ok(mut player) => {
                 player.set_volume(self.video.volume);
                 player.set_muted(self.video.muted);
+                // Both are queued until the player is ready.
+                if let Some(resume) = resume {
+                    player.seek(resume.position);
+                    if resume.playing {
+                        player.play();
+                    }
+                }
                 self.video.player = Some(player);
                 // The stage hides the grid that normally drives thumb demand.
                 if let Some(index) = self.selected {
@@ -335,7 +411,10 @@ pub(super) fn slideshow_eligible(entry: &Entry) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{needs_render, opens_inline, slideshow_eligible, SessionId};
+    use super::{
+        kept_position, needs_render, opens_inline, slideshow_eligible, Resume, SessionId,
+        VideoClose,
+    };
     use crate::media::{
         video::{PlaybackState, VideoSnapshot},
         Entry, MediaItem, MediaKind,
@@ -404,6 +483,26 @@ mod tests {
             item.kind = MediaKind::Image;
         }
         assert!(slideshow_eligible(&entry));
+    }
+
+    #[test]
+    fn only_closes_that_bring_the_same_clip_back_keep_its_position() {
+        let at = |position, playing| {
+            Some(Resume {
+                path: "/library/clip.mov".into(),
+                position,
+                playing,
+            })
+        };
+        let kept = |close| kept_position(close, at(12.0, true), None);
+        assert_eq!(kept(VideoClose::Reopen), at(12.0, true));
+        assert_eq!(kept(VideoClose::Suspend), at(12.0, false), "waits for Play");
+        // Hidden, then refreshed: the player is gone but its position stays.
+        let after_hide = kept_position(VideoClose::Reopen, None, at(12.0, false));
+        assert_eq!(after_hide, at(12.0, false));
+        assert_eq!(kept(VideoClose::Leave), None);
+        let saved = kept_position(VideoClose::Leave, None, at(12.0, false));
+        assert_eq!(saved, None, "leaving forgets a hidden clip's position");
     }
 
     #[test]
