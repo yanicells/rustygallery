@@ -19,6 +19,8 @@ use crate::prefs::Prefs;
 mod fullscreen;
 mod keys;
 #[cfg(target_os = "macos")]
+mod minimize;
+#[cfg(target_os = "macos")]
 mod tray;
 
 pub(crate) fn is_hidden() -> bool {
@@ -173,6 +175,8 @@ pub fn start(folder: PathBuf, cx: &mut App) {
     // switches away from the parent (Terminal / IDE) to this app.
     cx.activate(true);
 
+    #[cfg(target_os = "macos")]
+    minimize::install(handle, cx);
     #[cfg(target_os = "macos")]
     tray::install(handle, cx);
     #[cfg(not(target_os = "macos"))]

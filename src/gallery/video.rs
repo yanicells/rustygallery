@@ -203,6 +203,15 @@ impl Gallery {
         cx.notify();
     }
 
+    /// Pauses a playing video, for example when the window is minimized.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn pause_video(&mut self, cx: &mut Context<Self>) {
+        if let Some(player) = self.video.player.as_mut() {
+            player.pause();
+            cx.notify();
+        }
+    }
+
     /// Drops a saved position unless `selected` is the video it belongs to,
     /// so passing through a photo or another video starts this one over.
     pub(super) fn keep_video_position_for(&mut self, selected: Option<&Path>) {
