@@ -1,12 +1,12 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    canvas, div, prelude::*, px, relative, rgb, surface, AnyElement, Bounds, Context, MouseButton,
-    ObjectFit, Pixels, Window,
+    canvas, div, prelude::*, px, relative, rgb, AnyElement, Bounds, Context, MouseButton, Pixels,
+    Window,
 };
 
 use crate::media::{
-    video::{PlaybackState, VideoSnapshot},
+    video::{PlaybackState, VideoPlayer, VideoSnapshot},
     MediaItem,
 };
 use crate::ui::{btn, seg, seg_disabled, segmented, Theme};
@@ -36,19 +36,77 @@ impl Gallery {
         } else {
             state_label(state)
         };
-        let frame = player.and_then(|player| player.frame());
+        // A live player shows through a transparent stage; everything GPUI
+        // paints around it carries its own background instead.
+        let transparent = self.video_layer_wanted();
         let message = if failed {
             "Cannot play this video in the gallery. Try the system player."
-        } else if matches!(state, Some(PlaybackState::Loading)) {
-            "Loading video…"
-        } else if matches!(state, Some(PlaybackState::Waiting)) {
-            "Waiting for video…"
-        } else if player.is_none() {
-            "Paused. Press Play to reopen this video."
         } else {
-            "No video image at this position."
+            "Paused. Press Play to reopen this video."
         };
         let strip = self.filmstrip_indices(index);
+        let lightbox = rgb(t.lightbox);
+        let centered = || {
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(rgb(t.text_muted))
+        };
+
+        let header = div()
+            .bg(lightbox)
+            .child(self.render_video_header(index, item, status, window, cx));
+        let body = if transparent {
+            let entity = cx.entity();
+            canvas(
+                move |bounds, window, cx| {
+                    entity.update(cx, |this, cx| this.sync_video_stage(bounds, window, cx))
+                },
+                |_, _, _, _| {},
+            )
+            .size_full()
+            .into_any_element()
+        } else {
+            centered().size_full().child(message).into_any_element()
+        };
+        let loading = (transparent && !self.video.first_frame)
+            .then(|| centered().absolute().inset_0().child("Loading video…"));
+        let error_note = error.map(|error| {
+            div()
+                .absolute()
+                .bottom_4()
+                .left_4()
+                .right_4()
+                .p_3()
+                .rounded_md()
+                .bg(rgb(t.surface))
+                .text_sm()
+                .child(error.clone())
+        });
+        let stage = div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .relative()
+            .overflow_hidden()
+            .child(body)
+            .children(loading)
+            .children(error_note);
+        let controls = div()
+            .bg(lightbox)
+            .child(self.render_video_controls(snapshot, failed, cx));
+        let filmstrip = div()
+            .bg(lightbox)
+            .child(self.render_filmstrip(index, &strip, cx));
+        let hints = div()
+            .px_4()
+            .py_2()
+            .bg(lightbox)
+            .text_xs()
+            .text_color(rgb(t.text_dim))
+            .child("Space play/pause  ·  ← → prev/next  ·  Shift ← → seek  ·  ↑ ↓ volume  ·  M mute  ·  Esc back");
 
         div()
             .id("video-lightbox")
@@ -57,31 +115,13 @@ impl Gallery {
             .occlude()
             .flex()
             .flex_col()
-            .bg(rgb(t.lightbox))
+            .when(!transparent, |s| s.bg(lightbox))
             .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-            .child(self.render_video_header(index, item, status, window, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .relative()
-                    .overflow_hidden()
-                    .child(if let Some(frame) = frame {
-                        surface(frame).size_full().object_fit(ObjectFit::Contain).into_any_element()
-                    } else {
-                        div().size_full().flex().items_center().justify_center()
-                            .text_sm().text_color(rgb(t.text_muted)).child(message).into_any_element()
-                    })
-                    .when_some(error, |s, error| {
-                        s.child(div().absolute().bottom_4().left_4().right_4().p_3()
-                            .rounded_md().bg(rgb(t.surface)).text_sm().child(error.clone()))
-                    }),
-            )
-            .child(self.render_video_controls(snapshot, failed, cx))
-            .child(self.render_filmstrip(index, &strip, cx))
-            .child(div().px_4().py_2().text_xs().text_color(rgb(t.text_dim))
-                .child("Space play/pause  ·  ← → prev/next  ·  Shift ← → seek  ·  ↑ ↓ volume  ·  M mute  ·  Esc back"))
+            .child(header)
+            .child(stage)
+            .child(controls)
+            .child(filmstrip)
+            .child(hints)
             .into_any_element()
     }
 
@@ -199,8 +239,11 @@ impl Gallery {
             .filter(|d| d.is_finite() && *d > 0.0);
         let volume = self.video.volume;
         let muted = self.video.muted;
-        let playing = matches!(state, Some(PlaybackState::Playing | PlaybackState::Waiting))
-            || (matches!(state, Some(PlaybackState::Loading)) && self.video.play_requested);
+        let playing = self
+            .video
+            .player
+            .as_ref()
+            .is_some_and(VideoPlayer::wants_playback);
         let play_label = if failed {
             "Retry"
         } else if playing {
@@ -376,22 +419,28 @@ impl Gallery {
                 MouseButton::Left,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    let (Some(area), Some(duration), Some(identity)) =
-                        (bounds.get(), duration, &identity)
+                    if !enabled
+                        || !identity
+                            .as_ref()
+                            .is_some_and(|id| this.video_session_current(id))
+                    {
+                        return;
+                    }
+                    let (Some(fraction), Some(duration)) =
+                        (seek_fraction(bounds.get(), event.position.x), duration)
                     else {
                         return;
                     };
-                    if !enabled || !this.video_session_current(identity) {
-                        return;
-                    }
-                    let width: f32 = area.size.width.into();
-                    let offset: f32 = (event.position.x - area.origin.x).into();
-                    if let Some(fraction) = click_fraction(offset, width) {
-                        this.seek_video(duration * fraction, cx);
-                    }
+                    this.seek_video(duration * fraction, cx);
                 }),
             )
     }
+}
+
+/// Where `x` falls along the painted bar, as a fraction of its width.
+fn seek_fraction(area: Option<Bounds<Pixels>>, x: Pixels) -> Option<f64> {
+    let area = area?;
+    click_fraction((x - area.origin.x).into(), area.size.width.into())
 }
 
 fn state_label(state: Option<&PlaybackState>) -> &'static str {

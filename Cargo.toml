@@ -7,6 +7,7 @@ license = "MIT"
 repository = "https://github.com/yanicells/rustygallery"
 
 [dependencies]
+futures = "0.3"
 gpui = "0.2.2"
 image = "0.25"
 kamadak-exif = "0.6"
@@ -16,12 +17,11 @@ raw-window-handle = "0.6"
 tray-icon = "0.21"
 objc2 = "0.6"
 objc2-foundation = "0.3"
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSRunningApplication"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSRunningApplication", "NSResponder", "NSView", "NSGraphics"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor"] }
 block2 = "0.6"
-core-foundation = "0.10"
-core-video = { version = "=0.4.3", features = ["metal"] }
-metal = "0.29"
-objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVAsset", "AVPlayer", "AVPlayerItem", "AVPlayerItemOutput", "AVVideoComposition", "AVVideoCompositing", "AVVideoSettings", "block2", "objc2-core-foundation", "objc2-core-media", "objc2-core-video"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVAsset", "AVAnimation", "AVPlayer", "AVPlayerItem", "AVPlayerLayer", "AVTime", "block2", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media", "objc2-quartz-core"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
 objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMTime", "CMTimeRange"] }
 

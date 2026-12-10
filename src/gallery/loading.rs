@@ -45,6 +45,21 @@ impl Gallery {
         self.start_thumb_jobs(cx);
     }
 
+    /// While the video stage hides the grid, loads missing filmstrip thumbs
+    /// without evicting the grid's, so returning to the grid does not reload.
+    pub(super) fn queue_strip_thumbs(&mut self, strip: &[usize], cx: &mut Context<Self>) {
+        let missing: Vec<_> = strip
+            .iter()
+            .filter_map(|&index| match self.entries.get(index) {
+                Some(Entry::Media(item)) => Some(item.path.clone()),
+                _ => None,
+            })
+            .filter(|path| !self.thumbs.contains_key(path) && !self.failed_thumbs.contains(path))
+            .collect();
+        self.thumb_requests.set_demand(self.load_gen, missing);
+        self.start_thumb_jobs(cx);
+    }
+
     fn start_thumb_jobs(&mut self, cx: &mut Context<Self>) {
         while let Some(request) = self.thumb_requests.next_request() {
             cx.spawn(async move |this, cx| {

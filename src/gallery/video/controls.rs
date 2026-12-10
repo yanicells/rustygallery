@@ -27,7 +27,6 @@ impl Gallery {
         }
         if let Some(player) = self.video.player.as_mut() {
             player.toggle_playback();
-            self.video.play_requested = !self.video.play_requested;
         }
         cx.notify();
     }
@@ -37,10 +36,8 @@ impl Gallery {
             return;
         }
         if let Some(player) = self.video.player.as_mut() {
-            if let Some(target) = seek_target(seconds, player.snapshot().duration) {
-                player.seek(target);
-                cx.notify();
-            }
+            player.seek(seconds);
+            cx.notify();
         }
     }
 
@@ -78,11 +75,13 @@ impl Gallery {
             return;
         }
         self.video.muted = !self.video.muted;
-        if let Some(player) = self.video.player.as_mut().filter(|player| {
-            player.snapshot().state != PlaybackState::Failed
-                && player.snapshot().muted != self.video.muted
-        }) {
-            player.toggle_mute();
+        if let Some(player) = self
+            .video
+            .player
+            .as_mut()
+            .filter(|player| player.snapshot().state != PlaybackState::Failed)
+        {
+            player.set_muted(self.video.muted);
         }
         cx.notify();
     }
@@ -139,28 +138,5 @@ impl Gallery {
         cx: &mut Context<Self>,
     ) {
         self.change_video_volume(-0.05, cx);
-    }
-}
-
-fn seek_target(seconds: f64, duration: Option<f64>) -> Option<f64> {
-    if !seconds.is_finite() {
-        return None;
-    }
-    let end = duration.filter(|value| value.is_finite() && *value >= 0.0);
-    Some(seconds.max(0.0).min(end.unwrap_or(f64::MAX)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::seek_target;
-
-    #[test]
-    fn seeking_rejects_invalid_values_and_clamps_to_known_duration() {
-        assert_eq!(seek_target(f64::NAN, Some(10.0)), None);
-        assert_eq!(seek_target(f64::INFINITY, Some(10.0)), None);
-        assert_eq!(seek_target(-5.0, Some(10.0)), Some(0.0));
-        assert_eq!(seek_target(15.0, Some(10.0)), Some(10.0));
-        assert_eq!(seek_target(5.0, None), Some(5.0));
-        assert_eq!(seek_target(5.0, Some(f64::NAN)), Some(5.0));
     }
 }

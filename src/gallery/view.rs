@@ -43,6 +43,7 @@ impl Render for Gallery {
             "Video: system player"
         };
         let t = Theme::current();
+        let video_stage = self.video_stage_up();
 
         let root = div()
             .id("gallery")
@@ -107,7 +108,7 @@ impl Render for Gallery {
             .size_full()
             .flex()
             .flex_row()
-            .bg(rgb(t.bg))
+            .when(!video_stage, |s| s.bg(rgb(t.bg)))
             .text_color(rgb(t.text))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.drop_external(None, paths, window, cx);
@@ -123,7 +124,7 @@ impl Render for Gallery {
                 cx.listener(|this, _, _, cx| this.clear_drop_hint(cx)),
             )
             // Sidebar
-            .child(
+            .children((!video_stage).then(|| {
                 div()
                     .id("sidebar")
                     .w(px(SIDEBAR_W))
@@ -175,6 +176,7 @@ impl Render for Gallery {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
+                            .track_scroll(&self.sidebar_scroll)
                             .gap_3()
                             .child(
                                 div()
@@ -272,10 +274,10 @@ impl Render for Gallery {
                                     this.toggle_video_pref(&ToggleVideoPref, window, cx);
                                 },
                             )),
-                    ),
-            )
+                    )
+            }))
             // Main
-            .child(
+            .children((!video_stage).then(|| {
                 div()
                     .flex_1()
                     .h_full()
@@ -399,8 +401,8 @@ impl Render for Gallery {
                                     .whitespace_nowrap()
                                     .child(status_path),
                             ),
-                    ),
-            );
+                    )
+            }));
 
         root.when_some(selected, |s, index| {
             s.child(self.render_lightbox(index, window, cx))

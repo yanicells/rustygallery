@@ -7,7 +7,7 @@ use std::{
 
 use gpui::{
     actions, prelude::*, Context, FocusHandle, Image, PathPromptOptions, Pixels, Point,
-    SharedString, Subscription, UniformListScrollHandle, Window,
+    ScrollHandle, SharedString, Subscription, UniformListScrollHandle, Window,
 };
 
 use crate::media::{
@@ -163,6 +163,8 @@ pub struct Gallery {
     thumb_requests: ThumbRequests,
     thumb_demand: Vec<PathBuf>,
     grid_scroll: UniformListScrollHandle,
+    /// Kept here so the folder list keeps its offset while the video stage hides it.
+    sidebar_scroll: ScrollHandle,
     grid_focus: Option<usize>,
     grid_columns: usize,
     density: Density,
@@ -233,6 +235,7 @@ impl Gallery {
             thumb_requests: ThumbRequests::default(),
             thumb_demand: Vec::new(),
             grid_scroll: UniformListScrollHandle::new(),
+            sidebar_scroll: ScrollHandle::new(),
             grid_focus: None,
             grid_columns: 0,
             density,

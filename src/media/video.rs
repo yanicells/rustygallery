@@ -1,14 +1,15 @@
-//! Native video playback. The gallery owns controls and schedules `poll` calls.
+//! Native video playback. AVFoundation decodes and presents frames through an
+//! `AVPlayerLayer` under GPUI's view; the gallery owns controls and wakes `poll`
+//! from KVO events and, while something is moving, from GPUI's vsync.
 
-#[cfg(target_os = "macos")]
-mod composition;
-#[cfg(target_os = "macos")]
-mod frame;
 #[cfg(target_os = "macos")]
 mod macos;
 
 #[cfg(target_os = "macos")]
-pub(crate) use macos::VideoPlayer;
+pub(crate) use macos::{LayerHost, VideoPlayer};
+
+/// Wakes the owner after a native state change. Called from any thread.
+pub(crate) type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlaybackState {
@@ -23,10 +24,9 @@ pub(crate) enum PlaybackState {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct VideoSnapshot {
     pub(crate) state: PlaybackState,
+    /// Seconds. While a seek is in flight this is the requested target.
     pub(crate) position: f64,
     pub(crate) duration: Option<f64>,
-    pub(crate) volume: f32,
-    pub(crate) muted: bool,
     pub(crate) error: Option<String>,
 }
 
@@ -36,8 +36,6 @@ impl Default for VideoSnapshot {
             state: PlaybackState::Loading,
             position: 0.0,
             duration: None,
-            volume: 1.0,
-            muted: false,
             error: None,
         }
     }
@@ -58,28 +56,43 @@ pub(crate) struct VideoPlayer {
 
 #[cfg(not(target_os = "macos"))]
 impl VideoPlayer {
-    pub(crate) fn new(_: &std::path::Path) -> Result<Self, String> {
+    pub(crate) fn new(_: &std::path::Path, _: Wake) -> Result<Self, String> {
         Err("In-app video playback is supported on macOS only.".into())
     }
 
     pub(crate) fn poll(&mut self) -> bool {
         false
     }
-    pub(crate) fn needs_poll(&self) -> bool {
+    pub(crate) fn needs_frames(&self) -> bool {
         false
     }
     pub(crate) fn snapshot(&self) -> &VideoSnapshot {
         &self.snapshot
     }
-    pub(crate) fn frame(&self) -> Option<gpui::SurfaceSource> {
-        None
+    pub(crate) fn wants_playback(&self) -> bool {
+        false
     }
     pub(crate) fn toggle_playback(&mut self) {}
+    pub(crate) fn play(&mut self) {}
     pub(crate) fn pause(&mut self) {}
     pub(crate) fn seek(&mut self, _: f64) {}
     pub(crate) fn set_volume(&mut self, _: f32) {}
-    pub(crate) fn toggle_mute(&mut self) {}
+    pub(crate) fn set_muted(&mut self, _: bool) {}
     pub(crate) fn dispose(&mut self) {}
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) struct LayerHost;
+
+#[cfg(not(target_os = "macos"))]
+impl LayerHost {
+    pub(crate) fn install(_: &gpui::Window, _: &VideoPlayer) -> Option<Self> {
+        None
+    }
+    pub(crate) fn sync(&self, _: gpui::Bounds<gpui::Pixels>, _: f32, _: u32) {}
+    pub(crate) fn is_ready_for_display(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
