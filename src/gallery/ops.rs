@@ -478,15 +478,15 @@ impl Gallery {
                 }
             }
         }
-        let n = done.len();
-        self.finish_job(
-            done,
-            folder,
-            next,
-            reopen,
-            format!("Moved {n} items to Trash"),
-            cx,
-        );
+        // Name a single file so a wrong target is obvious while Undo is offered.
+        let text = match done.as_slice() {
+            [UndoItem::PutBack { to, .. }] => format!(
+                "Moved \"{}\" to Trash",
+                to.file_name().unwrap_or_default().to_string_lossy()
+            ),
+            _ => format!("Moved {} items to Trash", done.len()),
+        };
+        self.finish_job(done, folder, next, reopen, text, cx);
     }
 
     pub(super) fn duplicate_selected(
