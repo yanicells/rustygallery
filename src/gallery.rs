@@ -1185,42 +1185,37 @@ impl Gallery {
         cx.notify();
     }
 
+    fn entry_path(&self, i: usize) -> Option<PathBuf> {
+        self.entries.get(i).map(|e| e.path().to_path_buf())
+    }
+
     fn action_paths(&self) -> Vec<PathBuf> {
         action_targets(self.selected, &self.checked, self.focused)
             .into_iter()
-            .filter_map(|i| self.entries.get(i).map(|e| e.path().to_path_buf()))
+            .filter_map(|i| self.entry_path(i))
             .collect()
     }
 
+    /// The one path Reveal in Finder shows. Unlike `action_targets`, it
+    /// prefers the focused item when it sits inside the selection, so Finder
+    /// lands on what the user is looking at.
     fn reveal_target(&self) -> PathBuf {
-        if let Some(path) = self
-            .selected
-            .and_then(|i| self.entries.get(i))
-            .map(|e| e.path().to_path_buf())
-        {
+        if let Some(path) = self.selected.and_then(|i| self.entry_path(i)) {
             return path;
         }
         if !self.checked.is_empty() {
-            if let Some(f) = self.focused {
-                if self.checked.contains(&f) {
-                    if let Some(path) = self.entries.get(f).map(|e| e.path().to_path_buf()) {
-                        return path;
-                    }
-                }
-            }
             if let Some(path) = self
-                .checked
-                .iter()
-                .find_map(|&i| self.entries.get(i).map(|e| e.path().to_path_buf()))
+                .focused
+                .filter(|f| self.checked.contains(f))
+                .and_then(|f| self.entry_path(f))
             {
                 return path;
             }
+            if let Some(path) = self.checked.iter().find_map(|&i| self.entry_path(i)) {
+                return path;
+            }
         }
-        if let Some(path) = self
-            .focused
-            .and_then(|i| self.entries.get(i))
-            .map(|e| e.path().to_path_buf())
-        {
+        if let Some(path) = self.focused.and_then(|i| self.entry_path(i)) {
             return path;
         }
         self.folder.clone()
