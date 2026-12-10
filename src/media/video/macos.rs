@@ -17,14 +17,13 @@ use objc2_foundation::NSURL;
 
 use super::{bounded_seek, PlaybackState, VideoSnapshot, Wake};
 
+mod chase;
 mod layer;
 mod observer;
 
+use chase::{Landed, SeekChase};
 pub(crate) use layer::LayerHost;
 use observer::{ItemEnd, Observation};
-
-/// A stop this close to the end counts as having played through.
-const END_SLOP: f64 = 0.05;
 
 struct NativePlayer {
     /// Wakes on readiness/failure and play/pause/stall transitions (including
@@ -37,21 +36,15 @@ struct NativePlayer {
 }
 
 /// Main-thread-only AVPlayer. An `AVPlayerLayer` (see `LayerHost`) presents
-/// frames; this type tracks state, exact seeks and audio.
+/// frames; this type tracks state, exact seeks (see `SeekChase`) and audio.
 pub(crate) struct VideoPlayer {
     native: Option<NativePlayer>,
     snapshot: VideoSnapshot,
     wake: Wake,
-    /// The newest id whose seek completion has run. After `dispose` nothing
-    /// reads it, so late writes are harmless.
+    /// The id of the seek whose completion has run. One seek is in flight at
+    /// a time, and after `dispose` nothing reads it, so late writes are harmless.
     seek_landed: Arc<Mutex<Option<u64>>>,
-    last_seek_id: u64,
-    /// The issued seek still to land, as `(id, target)`.
-    in_flight: Option<(u64, f64)>,
-    /// A target requested before the player was ready.
-    queued_seek: Option<f64>,
-    /// Playback stopped at the end, or a seek landed there.
-    ended: bool,
+    chase: SeekChase,
     wants_playback: bool,
     ready: bool,
 }
@@ -89,10 +82,7 @@ impl VideoPlayer {
             snapshot: VideoSnapshot::default(),
             wake,
             seek_landed: Arc::new(Mutex::new(None)),
-            last_seek_id: 0,
-            in_flight: None,
-            queued_seek: None,
-            ended: false,
+            chase: SeekChase::default(),
             wants_playback: false,
             ready: false,
         })
@@ -142,10 +132,10 @@ impl VideoPlayer {
             return;
         }
         self.wants_playback = true;
-        if self.ended {
+        if self.chase.ended() {
             // Replays from the start once that seek lands.
             self.seek(0.0);
-        } else if self.ready && !self.seeking() {
+        } else if self.ready && !self.chase.busy() {
             self.resume();
         }
         self.derive_state();
@@ -160,22 +150,17 @@ impl VideoPlayer {
         self.derive_state();
     }
 
-    /// Exact seek. The newest target wins and cancels any seek in flight.
-    /// Seeking at or past the end of an ended video does nothing.
+    /// Exact seek. The newest target wins; see the type docs for coalescing.
     pub(crate) fn seek(&mut self, seconds: f64) {
-        let duration = self.snapshot.duration;
-        let Some(target) = bounded_seek(seconds, duration) else {
+        let Some(target) = bounded_seek(seconds, self.snapshot.duration) else {
             return;
         };
-        if self.native.is_none() || (self.ended && duration.is_some_and(|end| target >= end)) {
+        if self.native.is_none() || !self.chase.request(target, self.snapshot.duration) {
             return;
         }
-        self.ended = false;
         self.snapshot.position = target;
         if self.ready {
-            self.issue_seek(target);
-        } else {
-            self.queued_seek = Some(target);
+            self.issue_next_seek();
         }
         self.derive_state();
     }
@@ -217,9 +202,7 @@ impl VideoPlayer {
                 player.replaceCurrentItemWithPlayerItem(None);
             }
         }
-        self.in_flight = None;
-        self.queued_seek = None;
-        self.ended = false;
+        self.chase = SeekChase::default();
         self.wants_playback = false;
         self.ready = false;
         if self.snapshot.state != PlaybackState::Failed {
@@ -248,7 +231,7 @@ impl VideoPlayer {
         }
         self.snapshot.state = if !self.ready {
             PlaybackState::Loading
-        } else if self.ended {
+        } else if self.chase.ended() {
             PlaybackState::Ended
         } else if !self.wants_playback {
             PlaybackState::Paused
@@ -259,29 +242,19 @@ impl VideoPlayer {
         };
     }
 
-    /// True while a seek is in flight or waiting for the player to be ready.
-    fn seeking(&self) -> bool {
-        self.in_flight.is_some() || self.queued_seek.is_some()
-    }
-
-    /// Issues an exact seek to `target`, cancelling any still in flight.
-    fn issue_seek(&mut self, target: f64) {
-        if self.native.is_none() {
+    /// Issues the newest requested target unless a seek is still in flight.
+    fn issue_next_seek(&mut self) {
+        let Some(native) = &self.native else { return };
+        let Some((id, target)) = self.chase.issue() else {
             return;
-        }
+        };
         // Requests made before the duration was known are clamped here.
         let target = bounded_seek(target, self.snapshot.duration).unwrap_or(0.0);
-        self.last_seek_id += 1;
-        let id = self.last_seek_id;
-        self.in_flight = Some((id, target));
         let landed = self.seek_landed.clone();
         let wake = self.wake.clone();
-        // A cancelled seek completes too; only the newest id is kept.
         let completion = move |_finished: objc2::runtime::Bool| {
             if let Ok(mut landed) = landed.lock() {
-                if landed.is_none_or(|newest| newest < id) {
-                    *landed = Some(id);
-                }
+                *landed = Some(id);
             }
             wake();
         };
@@ -300,8 +273,6 @@ impl VideoPlayer {
         // SAFETY: Finite bounded time; zero tolerances request the exact frame.
         // The callback is Send + Sync and never captures a native or GPUI object.
         unsafe {
-            let native = self.native.as_ref().unwrap();
-            native.item.cancelPendingSeeks();
             native
                 .player
                 .seekToTime_toleranceBefore_toleranceAfter_completionHandler(
@@ -350,18 +321,17 @@ impl VideoPlayer {
         }
         self.ready = true;
         self.snapshot.duration = finite_seconds(duration).filter(|d| *d > 0.0);
-        if let Some(target) = self.queued_seek.take() {
-            self.issue_seek(target);
+        if self.chase.busy() {
+            self.issue_next_seek();
         } else if self.wants_playback {
             self.resume();
         }
         true
     }
 
-    /// Settles a landed seek: at the end it stops there, otherwise playback
-    /// resumes if it was wanted.
+    /// Handles a landed seek: issues the newest pending target, or settles.
     fn collect_seek(&mut self) {
-        let Some((id, target)) = self.in_flight else {
+        let Some(id) = self.chase.in_flight() else {
             return;
         };
         // AVFoundation always calls the completion, so no timeout is needed.
@@ -373,15 +343,16 @@ impl VideoPlayer {
         if landed.is_none() {
             return;
         }
-        self.in_flight = None;
-        match self.snapshot.duration.filter(|end| target >= *end) {
-            Some(end) => {
-                self.ended = true;
+        match self.chase.land(id, self.snapshot.duration) {
+            Some(Landed::Next) => self.issue_next_seek(),
+            Some(Landed::Ended) => {
                 self.wants_playback = false;
-                self.snapshot.position = end;
+                if let Some(end) = self.snapshot.duration {
+                    self.snapshot.position = end;
+                }
             }
-            None if self.wants_playback => self.resume(),
-            None => {}
+            Some(Landed::Settled) if self.wants_playback => self.resume(),
+            Some(Landed::Settled) | None => {}
         }
     }
 
@@ -397,7 +368,7 @@ impl VideoPlayer {
         };
         let reached_end = native.item_end.take_reached();
         let duration = self.snapshot.duration;
-        if !self.seeking() && !self.ended {
+        if !self.chase.busy() && !self.chase.ended() {
             if let Some(position) = finite_seconds(time) {
                 self.snapshot.position = bounded_seek(position, duration).unwrap_or(0.0);
             }
@@ -405,11 +376,10 @@ impl VideoPlayer {
             // example an audio route change) or AVPlayer itself paused it.
             if reached_end || (self.wants_playback && rate == 0.0) {
                 self.wants_playback = false;
-                // At the end when AVFoundation says so (which also covers an
-                // unknown duration) or the stop is at the known duration.
-                self.ended = reached_end
-                    || duration.is_some_and(|end| self.snapshot.position >= end - END_SLOP);
-                if self.ended {
+                if self
+                    .chase
+                    .stopped(self.snapshot.position, duration, reached_end)
+                {
                     self.snapshot.position = duration.unwrap_or(self.snapshot.position);
                 }
             }
