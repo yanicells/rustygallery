@@ -2,8 +2,6 @@
 //! of evenly spaced keyframe thumbs (~10 ms each), so hovering anywhere on the
 //! scrubber shows the nearest one at once. Dropping the strip stops the thread.
 
-#![allow(dead_code)]
-
 use std::{
     path::{Path, PathBuf},
     sync::{

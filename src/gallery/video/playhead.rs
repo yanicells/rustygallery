@@ -3,15 +3,23 @@
 //! gallery (see `app::shell`). The bar around them leaves their slots free;
 //! the geometry below is shared with `view.rs`.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    collections::VecDeque,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
 
+use futures::StreamExt;
 use gpui::{
-    canvas, div, prelude::*, px, relative, rgba, Bounds, Context, DispatchPhase, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollWheelEvent,
-    WeakEntity, Window,
+    canvas, div, img, prelude::*, px, relative, rgba, Bounds, Context, DispatchPhase, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, RenderImage, ScrollDelta,
+    ScrollWheelEvent, Task, WeakEntity, Window,
 };
 
 use crate::gallery::Gallery;
+use crate::media::video::PreviewStrip;
 
 use super::{chrome, time};
 
@@ -30,6 +38,10 @@ pub(super) const CLOCK_W: f32 = 148.0;
 
 /// Pixel delta treated as one wheel notch on a trackpad.
 const NOTCH_PX: f32 = 40.0;
+/// Hover preview thumbnail long edge (§7) and LRU clip limit.
+const PREVIEW_LONG_EDGE: f32 = 160.0;
+const PREVIEW_BUCKETS: usize = 100;
+const PREVIEW_LRU: usize = 2;
 
 pub(in crate::gallery) struct Playhead {
     gallery: WeakEntity<Gallery>,
@@ -41,6 +53,10 @@ pub(in crate::gallery) struct Playhead {
     track: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Pixel scroll not yet worth a whole notch.
     wheel: f32,
+    /// Two-clip LRU of keyframe preview strips, opened lazily on hover (§7).
+    strips: VecDeque<(PathBuf, Arc<PreviewStrip>)>,
+    /// Keeps the preview wake task alive while a strip is filling.
+    _preview_wake: Option<Task<()>>,
 }
 
 impl Playhead {
@@ -51,7 +67,44 @@ impl Playhead {
             hover: None,
             track: Rc::new(Cell::new(None)),
             wheel: 0.0,
+            strips: VecDeque::new(),
+            _preview_wake: None,
         }
+    }
+
+    fn ensure_strip(
+        &mut self,
+        path: &Path,
+        duration: f64,
+        cx: &mut Context<Self>,
+    ) -> Arc<PreviewStrip> {
+        if let Some(pos) = self.strips.iter().position(|(p, _)| p == path) {
+            if pos > 0 {
+                if let Some(entry) = self.strips.remove(pos) {
+                    self.strips.push_front(entry);
+                }
+            }
+            return self.strips[0].1.clone();
+        }
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+        let wake = Arc::new(move || {
+            let _ = tx.unbounded_send(());
+        });
+        let strip = Arc::new(PreviewStrip::open(path, duration, PREVIEW_BUCKETS, wake));
+        self.strips.push_front((path.to_path_buf(), strip.clone()));
+        while self.strips.len() > PREVIEW_LRU {
+            self.strips.pop_back();
+        }
+        self._preview_wake = Some(cx.spawn(async move |this, cx| {
+            while rx.next().await.is_some() {
+                while rx.try_recv().is_ok() {}
+                let ok = this.update(cx, |_, cx| cx.notify()).is_ok();
+                if !ok {
+                    break;
+                }
+            }
+        }));
+        strip
     }
 
     /// Whole notches in `delta`, keeping the remainder of pixel scrolls.
@@ -93,6 +146,7 @@ impl Render for Playhead {
             return div().into_any_element();
         };
         let snapshot = player.snapshot();
+        let clip_path = g.current_video_path().map(Path::to_path_buf);
         let shown = Shown {
             position: snapshot.position,
             duration: snapshot.duration.filter(|d| d.is_finite() && *d > 0.0),
@@ -103,9 +157,24 @@ impl Render for Playhead {
         };
         let fade_shown = g.video.chrome.shown;
         let fade_gen = g.video.chrome.gen;
+        let preview_frac = self.hover.or_else(|| {
+            shown
+                .scrubbing
+                .then(|| f64::from(fraction_of(shown.position, shown.duration)))
+        });
+        let hover_preview = match (preview_frac, shown.duration, clip_path.as_deref()) {
+            (Some(frac), Some(duration), Some(path)) => {
+                let seconds = (duration * frac).clamp(0.0, duration);
+                let strip = self.ensure_strip(path, duration, cx);
+                let thumb = strip.nearest(seconds);
+                Some(self.render_hover_preview(frac, seconds, duration, thumb))
+            }
+            _ => None,
+        };
         let root = div()
             .absolute()
             .inset_0()
+            .children(hover_preview)
             .child(self.render_scrubber(&shown, cx))
             .child(self.render_clock(&shown, cx));
         chrome::fade_state(root, "playhead-fade", fade_shown, fade_gen).into_any_element()
@@ -113,6 +182,74 @@ impl Render for Playhead {
 }
 
 impl Playhead {
+    fn render_hover_preview(
+        &self,
+        fraction: f64,
+        seconds: f64,
+        duration: f64,
+        thumb: Option<Arc<RenderImage>>,
+    ) -> impl IntoElement {
+        let (thumb_w, thumb_h) = preview_dimensions(thumb.as_deref());
+        let track_w = self
+            .track
+            .get()
+            .map_or(0.0_f32, |b| f32::from(b.size.width));
+        let card_w = thumb_w.max(108.0);
+        let center_x = SIDE + track_w * fraction as f32;
+        let max_left = (SIDE + track_w - card_w).max(SIDE);
+        let left_x = (center_x - card_w / 2.0).clamp(SIDE, max_left);
+        let hours = duration >= 3600.0;
+        let at = time::clock(seconds, hours, false);
+        let left_label = time::remaining(seconds, duration, hours);
+
+        div()
+            .absolute()
+            .left(px(left_x))
+            .bottom(px(SCRUB_BOTTOM + SCRUB_H + 6.0))
+            .w(px(card_w))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(5.0))
+            .child(
+                div()
+                    .w(px(thumb_w))
+                    .h(px(thumb_h))
+                    .rounded(px(7.0))
+                    .overflow_hidden()
+                    .bg(rgba(0x141418f0))
+                    .border(px(1.5))
+                    .border_color(rgba(0xffffffe8))
+                    .shadow_lg()
+                    .when_some(thumb, |s, thumb| {
+                        s.child(img(thumb).size_full().object_fit(ObjectFit::Contain))
+                    }),
+            )
+            .child(
+                div()
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded(px(6.0))
+                    .bg(rgba(0x18181ceb))
+                    .border_1()
+                    .border_color(rgba(0xffffff24))
+                    .shadow_md()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_size(px(11.5))
+                    .map(with_tabular)
+                    .whitespace_nowrap()
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgba(0xffffffff))
+                            .child(at),
+                    )
+                    .child(div().text_color(rgba(0xffffff99)).child(left_label)),
+            )
+    }
+
     fn render_scrubber(&self, shown: &Shown, cx: &mut Context<Self>) -> impl IntoElement {
         let fraction = fraction_of(shown.position, shown.duration);
         let buffered = shown
@@ -259,6 +396,18 @@ impl Playhead {
                 cx.notify();
             }))
     }
+}
+
+/// Fitted preview size with `PREVIEW_LONG_EDGE` as the longest side (§7).
+fn preview_dimensions(thumb: Option<&RenderImage>) -> (f32, f32) {
+    let Some(thumb) = thumb else {
+        return (PREVIEW_LONG_EDGE, PREVIEW_LONG_EDGE * 9.0 / 16.0);
+    };
+    let size = thumb.size(0);
+    let w = size.width.0.max(1) as f32;
+    let h = size.height.0.max(1) as f32;
+    let scale = PREVIEW_LONG_EDGE / w.max(h);
+    ((w * scale).round(), (h * scale).round())
 }
 
 /// Tabular digits, so a ticking clock keeps its width.

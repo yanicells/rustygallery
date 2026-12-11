@@ -210,6 +210,10 @@ impl Gallery {
         self.video.playhead.clone().into()
     }
 
+    pub(super) fn current_video_path(&self) -> Option<&Path> {
+        self.video.identity.as_ref().map(|id| id.path.as_path())
+    }
+
     pub(super) fn notify_playhead(&self, cx: &mut Context<Self>) {
         self.video.playhead.update(cx, |_, cx| cx.notify());
     }
