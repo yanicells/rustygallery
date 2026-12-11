@@ -242,7 +242,8 @@ impl Gallery {
         let sort = SortKey::from_pref(&prefs.sort);
         let sort_desc = prefs.sort_desc;
         let sidebar = SidebarState::new(prefs.sidebar_width, prefs.sidebar_hidden);
-        let video = VideoViewState::new(cx.weak_entity(), cx);
+        let video =
+            VideoViewState::new(cx.weak_entity(), prefs.video_volume, prefs.video_muted, cx);
         let mut gallery = Self {
             root: folder.clone(),
             folder: folder.clone(),
@@ -568,6 +569,9 @@ impl Gallery {
             self.close_browse_menu(cx);
             return;
         }
+        if self.close_video_menus(cx) {
+            return;
+        }
         if matches!(self.clip, Some(Clip::Cut(_))) {
             self.clip = None;
             cx.notify();
@@ -591,6 +595,7 @@ impl Gallery {
             return false;
         }
         self.close_video(VideoClose::Leave);
+        self.reset_video_visit();
         self.reset_viewer(cx);
         self.selected = None;
         self.stop_slideshow();

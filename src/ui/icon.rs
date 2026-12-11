@@ -51,6 +51,7 @@ icons! {
     Pin => "pin",
     Play => "play",
     Plus => "plus",
+    Repeat => "repeat",
     Replay => "replay",
     Search => "search",
     Sidebar => "sidebar",

@@ -24,6 +24,10 @@ pub struct Prefs {
     pub sidebar_hidden: bool,
     /// The folder Browse showed last, restored at launch when still in the library.
     pub last_view: Option<PathBuf>,
+    /// Player audio level in [0.0, 1.0], persisted across sessions (§7).
+    pub video_volume: f32,
+    /// Player mute state, persisted across sessions (§7).
+    pub video_muted: bool,
 }
 
 impl Default for Prefs {
@@ -44,6 +48,8 @@ impl Default for Prefs {
             sidebar_width: None,
             sidebar_hidden: false,
             last_view: None,
+            video_volume: 1.0,
+            video_muted: false,
         }
     }
 }
@@ -114,6 +120,16 @@ impl Prefs {
                             prefs.sidebar_hidden = true;
                         } else if let Some(value) = line.strip_prefix("last_view=") {
                             prefs.last_view = Some(PathBuf::from(value));
+                        } else if let Some(value) = line.strip_prefix("video_volume=") {
+                            if let Ok(v) = value.parse::<f32>() {
+                                if v.is_finite() {
+                                    prefs.video_volume = v.clamp(0.0, 1.0);
+                                }
+                            }
+                        } else if line == "video_muted=1" {
+                            prefs.video_muted = true;
+                        } else if line == "video_muted=0" {
+                            prefs.video_muted = false;
                         }
                     }
                 },
@@ -196,6 +212,13 @@ impl Prefs {
             out.push_str("last_view=");
             out.push_str(&path.to_string_lossy());
             out.push('\n');
+        }
+        out.push_str(&format!(
+            "video_volume={:.3}\n",
+            self.video_volume.clamp(0.0, 1.0)
+        ));
+        if self.video_muted {
+            out.push_str("video_muted=1\n");
         }
         if let Some((x, y, w, h)) = self.window {
             out.push_str("\n[window]\n");
@@ -320,6 +343,23 @@ mod tests {
         assert!(restored.sidebar_hidden);
         assert_eq!(restored.last_view, prefs.last_view);
         assert_eq!(Prefs::parse("").sidebar_width, None);
+    }
+
+    #[test]
+    fn video_audio_prefs_round_trip_and_clamp() {
+        let prefs = Prefs {
+            video_volume: 0.65,
+            video_muted: true,
+            ..Prefs::default()
+        };
+        let restored = Prefs::parse(&prefs.serialize());
+        assert!((restored.video_volume - 0.65).abs() < 0.002);
+        assert!(restored.video_muted);
+
+        let clamped = Prefs::parse("[flags]\nvideo_volume=2.5\n");
+        assert_eq!(clamped.video_volume, 1.0);
+        let invalid = Prefs::parse("[flags]\nvideo_volume=NaN\n");
+        assert_eq!(invalid.video_volume, 1.0);
     }
 
     #[test]

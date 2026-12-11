@@ -1,22 +1,24 @@
 //! The Stage for video: full-window black, the native layer underneath, and
 //! GPUI chrome floating above it in two scrims (spec §3 Stage, §7).
 
+use std::{cell::Cell, rc::Rc};
+
 use gpui::{
-    canvas, div, img, linear_color_stop, linear_gradient, prelude::*, px, rgba, AnyElement,
-    Context, DispatchPhase, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit,
-    SharedString, Window,
+    canvas, div, img, linear_color_stop, linear_gradient, prelude::*, px, relative, rgba,
+    AnyElement, Bounds, Context, DispatchPhase, Entity, Hsla, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, SharedString, Window,
 };
 
 use crate::media::{
-    video::{PlaybackState, VideoPlayer},
+    video::{PlaybackState, VideoPlayer, SPEED_PRESETS},
     MediaItem,
 };
-use crate::ui::{icon, text_tooltip, Icon, STAR};
+use crate::ui::{icon, pill, text_tooltip, Icon, STAR};
 
 use super::super::{Gallery, RenameFocused, ToggleFullscreen, ToggleStar};
 use super::chrome;
-use super::playhead::{with_tabular, BAR_BOTTOM, BAR_H, PLAY_W, SIDE};
-use super::time;
+use super::playhead::{seek_fraction, with_tabular, BAR_BOTTOM, BAR_H, PLAY_W, SIDE};
+use super::{speed_label, time};
 
 /// The stage is black in every theme (D28).
 pub(super) const STAGE_BG: u32 = 0x000000;
@@ -26,6 +28,8 @@ const BOTTOM_SCRIM_H: f32 = 200.0;
 /// Pointer within this distance of the bottom counts as over the bar.
 const BOTTOM_CHROME_H: f32 = BAR_BOTTOM + BAR_H + 34.0;
 const ICON_BTN: f32 = 34.0;
+const SPEED_BTN_W: f32 = 46.0;
+const VOL_SLIDER_W: f32 = 80.0;
 
 pub(super) fn white(alpha: f32) -> Hsla {
     gpui::white().opacity(alpha)
@@ -127,6 +131,11 @@ impl Gallery {
             .chrome
             .drawn()
             .then(|| self.render_video_chrome(index, item, window, cx));
+        let speed_menu = self
+            .video
+            .speed_menu_open
+            .then(|| self.render_speed_menu(cx));
+        let osd = self.video.osd.as_ref().map(|text| render_osd(text.clone()));
 
         div()
             .id("video-stage")
@@ -139,6 +148,8 @@ impl Gallery {
             .children(poster)
             .child(self.render_media_hits(cx))
             .children(chrome)
+            .children(speed_menu)
+            .children(osd)
             .into_any_element()
     }
 
@@ -436,6 +447,8 @@ impl Gallery {
             )
             // Clock sits in this left slot, rendered by `Playhead`.
             .child(div().flex_1())
+            .child(self.render_video_speed_button(cx))
+            .child(self.render_video_loop_button(cx))
             .child(self.render_video_volume(cx))
             .child(div().w(px(1.0)).h(px(18.0)).mx(px(6.0)).bg(white(0.2)))
             .child(stage_icon_button(
@@ -457,20 +470,346 @@ impl Gallery {
             ))
     }
 
+    fn render_video_speed_button(&self, cx: &Context<Self>) -> impl IntoElement {
+        let rate = self.video.rate;
+        let lit = (rate - 1.0).abs() > 0.01 || self.video.speed_menu_open;
+        div()
+            .id("video-speed")
+            .w(px(SPEED_BTN_W))
+            .h(px(30.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(7.0))
+            .text_size(px(12.5))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(if lit { white(1.0) } else { white(0.88) })
+            .map(with_tabular)
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .when(lit, |s| s.bg(white(0.18)))
+            .hover(|s| s.bg(white(0.14)))
+            .tooltip(text_tooltip("Playback speed (< / >)"))
+            .child(speed_label(rate))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_speed_menu(cx);
+            }))
+    }
+
+    fn render_video_loop_button(&self, cx: &Context<Self>) -> impl IntoElement {
+        let (will_loop, is_auto) = self.effective_video_loop();
+        let tip = if is_auto {
+            "Looping automatically (30 s or less) · ⌘L"
+        } else if will_loop {
+            "Loop On (⌘L)"
+        } else {
+            "Loop Off (⌘L)"
+        };
+        div()
+            .id("video-loop")
+            .relative()
+            .size(px(ICON_BTN))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(8.0))
+            .cursor_pointer()
+            .when(will_loop, |s| s.bg(white(0.18)))
+            .hover(|s| s.bg(white(0.14)))
+            .child(icon(
+                Icon::Repeat,
+                18.0,
+                if will_loop { white(1.0) } else { white(0.6) },
+            ))
+            .when(is_auto, |s| {
+                s.child(
+                    div()
+                        .absolute()
+                        .right(px(3.0))
+                        .bottom(px(2.0))
+                        .px(px(2.5))
+                        .rounded(px(3.0))
+                        .bg(rgba(0x18181cf0))
+                        .text_size(px(8.5))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(white(0.95))
+                        .child("A"),
+                )
+            })
+            .tooltip(text_tooltip(tip))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_video_loop(cx);
+            }))
+    }
+
     fn render_video_volume(&self, cx: &Context<Self>) -> impl IntoElement {
         let muted = self.video.muted || self.video.volume <= 0.0;
-        stage_icon_button(
-            "video-mute",
-            if muted {
-                Icon::VolumeMuted
-            } else {
-                Icon::Volume
-            },
-            false,
-            white(0.92),
-            "Mute (M)",
-            cx,
-            |this, _, cx| this.toggle_video_mute(cx),
-        )
+        let fill = if muted { 0.0 } else { self.video.volume };
+        let bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
+        let painted = bounds.clone();
+        let entity = cx.entity();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .flex_none()
+            .child(stage_icon_button(
+                "video-mute",
+                if muted {
+                    Icon::VolumeMuted
+                } else {
+                    Icon::Volume
+                },
+                false,
+                white(0.92),
+                "Mute (M)",
+                cx,
+                |this, _, cx| this.toggle_video_mute(cx),
+            ))
+            .child(
+                div()
+                    .id("video-volume-slider")
+                    .w(px(VOL_SLIDER_W))
+                    .h(px(28.0))
+                    .flex_none()
+                    .relative()
+                    .cursor_pointer()
+                    .tooltip(text_tooltip("Volume (↑ / ↓)"))
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top(px(12.5))
+                            .h(px(3.0))
+                            .rounded(px(1.5))
+                            .bg(white(0.28))
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .top_0()
+                                    .bottom_0()
+                                    .w(relative(fill))
+                                    .bg(white(1.0)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(relative(fill))
+                            .top(px(9.0))
+                            .ml(px(-5.0))
+                            .size(px(10.0))
+                            .rounded_full()
+                            .bg(white(1.0))
+                            .shadow_sm(),
+                    )
+                    .child(
+                        canvas(
+                            move |area, _, _| painted.set(Some(area)),
+                            move |area, _, window, _| follow_volume_drag(entity, area, window),
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            if let Some(fraction) = seek_fraction(bounds.get(), event.position.x) {
+                                this.drag_video_volume(fraction as f32, cx);
+                            }
+                        }),
+                    ),
+            )
     }
+
+    fn render_speed_menu(&self, cx: &Context<Self>) -> impl IntoElement {
+        let current = self.video.rate;
+        let menu_right =
+            SIDE + ICON_BTN + 13.0 + 4.0 + VOL_SLIDER_W + 4.0 + ICON_BTN + 4.0 + ICON_BTN;
+        div()
+            .id("video-speed-backdrop")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.close_video_menus(cx);
+                }),
+            )
+            .child(
+                div()
+                    .id("video-speed-popover")
+                    .occlude()
+                    .absolute()
+                    .bottom(px(BAR_BOTTOM + BAR_H + 10.0))
+                    .right(px(menu_right - 40.0))
+                    .w(px(196.0))
+                    .p(px(6.0))
+                    .rounded(px(12.0))
+                    .bg(rgba(0x1f1f24f5))
+                    .border_1()
+                    .border_color(white(0.14))
+                    .shadow_lg()
+                    .flex()
+                    .flex_col()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .px(px(10.0))
+                            .pt(px(5.0))
+                            .pb(px(6.0))
+                            .text_size(px(11.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(white(0.55))
+                            .child("Speed"),
+                    )
+                    .children(SPEED_PRESETS.iter().copied().map(|preset| {
+                        let active = (current - preset).abs() < 0.01;
+                        let is_normal = (preset - 1.0).abs() < 0.01;
+                        div()
+                            .id(("speed-preset", (preset * 100.0).round() as usize))
+                            .h(px(30.0))
+                            .px(px(8.0))
+                            .rounded(px(7.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .cursor_pointer()
+                            .text_size(px(13.0))
+                            .map(with_tabular)
+                            .when(active, |s| s.bg(rgba(0x0a84ffff)).text_color(white(1.0)))
+                            .when(!active, |s| {
+                                s.text_color(white(0.92)).hover(|h| h.bg(white(0.1)))
+                            })
+                            .child(
+                                div()
+                                    .w(px(14.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .when(active, |s| s.child(icon(Icon::Check, 13.0, white(1.0)))),
+                            )
+                            .child(div().flex_1().child(speed_label(preset)))
+                            .when(is_normal, |s| {
+                                s.child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .text_color(if active { white(0.85) } else { white(0.5) })
+                                        .child("Normal"),
+                                )
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.set_video_rate(preset, cx);
+                                this.video.speed_menu_open = false;
+                                cx.notify();
+                            }))
+                    }))
+                    .child(div().my(px(6.0)).mx(px(6.0)).h(px(1.0)).bg(white(0.12)))
+                    .child(
+                        div()
+                            .px(px(10.0))
+                            .py(px(3.0))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(white(0.52))
+                                    .child("Pitch is kept"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .child(speed_step_cap("speed-slower", "<", -1, cx))
+                                    .child(speed_step_cap("speed-faster", ">", 1, cx)),
+                            ),
+                    ),
+            )
+    }
+}
+
+fn speed_step_cap(
+    id: &'static str,
+    label: &'static str,
+    delta: i32,
+    cx: &Context<Gallery>,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .w(px(20.0))
+        .h(px(20.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(white(0.18))
+        .bg(white(0.06))
+        .hover(|s| s.bg(white(0.16)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(11.0))
+        .text_color(white(0.85))
+        .cursor_pointer()
+        .child(label)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.step_video_speed(delta, cx);
+        }))
+}
+
+fn render_osd(text: String) -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            pill()
+                .px(px(16.0))
+                .py(px(8.0))
+                .text_size(px(15.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .map(with_tabular)
+                .child(text),
+        )
+}
+
+fn follow_volume_drag(entity: Entity<Gallery>, area: Bounds<Pixels>, window: &mut Window) {
+    let moves = entity.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+        if phase != DispatchPhase::Capture {
+            return;
+        }
+        moves.update(cx, |g, cx| {
+            if !g.video.volume_dragging {
+                return;
+            }
+            if event.pressed_button != Some(MouseButton::Left) {
+                g.end_video_volume_drag(cx);
+            } else if let Some(fraction) = seek_fraction(Some(area), event.position.x) {
+                g.drag_video_volume(fraction as f32, cx);
+            }
+        });
+    });
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+            entity.update(cx, |g, cx| g.end_video_volume_drag(cx));
+        }
+    });
 }

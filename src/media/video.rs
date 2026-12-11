@@ -18,22 +18,17 @@ pub(crate) use preview::PreviewStrip;
 pub(crate) type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 /// Supported playback rates; AVFoundation preserves pitch across the range.
-#[allow(dead_code)]
 pub(crate) const RATE_RANGE: (f32, f32) = (0.25, 4.0);
 /// Speed menu presets (§6/§7).
-#[allow(dead_code)]
 pub(crate) const SPEED_PRESETS: &[f32] = &[0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 /// Clips of 30 seconds or less auto-loop (§7).
-#[allow(dead_code)]
 pub(crate) const AUTO_LOOP_MAX_SECS: f64 = 30.0;
 
-#[allow(dead_code)]
 pub(crate) fn should_auto_loop(duration: Option<f64>) -> bool {
     duration.is_some_and(|d| d.is_finite() && d > 0.0 && d <= AUTO_LOOP_MAX_SECS)
 }
 
 /// Steps to the next slower (`delta < 0`) or faster (`delta > 0`) preset.
-#[allow(dead_code)]
 pub(crate) fn step_speed_preset(current: f32, delta: i32) -> f32 {
     let idx = SPEED_PRESETS
         .iter()

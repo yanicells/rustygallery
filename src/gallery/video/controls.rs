@@ -7,9 +7,9 @@ use crate::gallery::{
     Gallery, VideoMute, VideoSeekBack, VideoSeekForward, VideoTogglePlayback, VideoVolumeDown,
     VideoVolumeUp,
 };
-use crate::media::video::PlaybackState;
+use crate::media::video::{step_speed_preset, PlaybackState, RATE_RANGE};
 
-use super::VideoClose;
+use super::{speed_label, VideoClose};
 
 impl Gallery {
     pub(in crate::gallery) fn toggle_video_playback(&mut self, cx: &mut Context<Self>) {
@@ -74,6 +74,7 @@ impl Gallery {
         if let Some(player) = self.video.player.as_mut() {
             player.cancel_scrub();
         }
+        self.video.volume_dragging = false;
     }
 
     pub(super) fn seek_video_by(&mut self, delta: f64, cx: &mut Context<Self>) {
@@ -82,14 +83,77 @@ impl Gallery {
         }
     }
 
-    fn set_video_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
+    pub(super) fn set_video_rate(&mut self, rate: f32, cx: &mut Context<Self>) {
+        if self.player_shortcuts_blocked()
+            || self.selected_video_path().is_none()
+            || !rate.is_finite()
+        {
+            return;
+        }
+        let clamped = rate.clamp(RATE_RANGE.0, RATE_RANGE.1);
+        self.video.rate = clamped;
+        if let Some(player) = self.video.player.as_mut() {
+            player.set_rate(clamped);
+        }
+        self.show_video_osd(speed_label(clamped), cx);
+    }
+
+    pub(super) fn step_video_speed(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let next = step_speed_preset(self.video.rate, delta);
+        self.set_video_rate(next, cx);
+    }
+
+    pub(super) fn toggle_speed_menu(&mut self, cx: &mut Context<Self>) {
+        if self.selected_video_path().is_none() {
+            return;
+        }
+        self.video.speed_menu_open = !self.video.speed_menu_open;
+        self.wake_chrome(cx);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_video_loop(&mut self, cx: &mut Context<Self>) {
+        if self.player_shortcuts_blocked() || self.selected_video_path().is_none() {
+            return;
+        }
+        let (currently_looping, _) = self.effective_video_loop();
+        let next = !currently_looping;
+        self.video.loop_override = Some(next);
+        self.sync_video_loop();
+        self.show_video_osd(if next { "Loop On" } else { "Loop Off" }, cx);
+    }
+
+    fn apply_video_volume(
+        &mut self,
+        volume: f32,
+        persist: bool,
+        show_osd: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.player_shortcuts_blocked()
             || self.selected_video_path().is_none()
             || !volume.is_finite()
         {
             return;
         }
-        self.video.volume = volume.clamp(0.0, 1.0);
+        let clamped = volume.clamp(0.0, 1.0);
+        self.video.volume = clamped;
+        if clamped > 0.0 && self.video.muted {
+            self.video.muted = false;
+            self.prefs.video_muted = false;
+            if let Some(player) = self
+                .video
+                .player
+                .as_mut()
+                .filter(|player| player.snapshot().state != PlaybackState::Failed)
+            {
+                player.set_muted(false);
+            }
+        }
+        self.prefs.video_volume = clamped;
+        if persist {
+            self.prefs.save();
+        }
         if let Some(player) = self
             .video
             .player
@@ -98,11 +162,28 @@ impl Gallery {
         {
             player.set_volume(self.video.volume);
         }
-        cx.notify();
+        if show_osd {
+            self.show_video_osd(format!("Volume {:.0}%", clamped * 100.0), cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn drag_video_volume(&mut self, fraction: f32, cx: &mut Context<Self>) {
+        self.video.volume_dragging = true;
+        self.apply_video_volume(fraction, false, false, cx);
+    }
+
+    pub(super) fn end_video_volume_drag(&mut self, cx: &mut Context<Self>) {
+        if self.video.volume_dragging {
+            self.video.volume_dragging = false;
+            self.prefs.save();
+            cx.notify();
+        }
     }
 
     pub(in crate::gallery) fn change_video_volume(&mut self, delta: f32, cx: &mut Context<Self>) {
-        self.set_video_volume(self.video.volume + delta, cx);
+        self.apply_video_volume(self.video.volume + delta, true, true, cx);
     }
 
     pub(super) fn toggle_video_mute(&mut self, cx: &mut Context<Self>) {
@@ -110,6 +191,8 @@ impl Gallery {
             return;
         }
         self.video.muted = !self.video.muted;
+        self.prefs.video_muted = self.video.muted;
+        self.prefs.save();
         if let Some(player) = self
             .video
             .player
@@ -118,7 +201,12 @@ impl Gallery {
         {
             player.set_muted(self.video.muted);
         }
-        cx.notify();
+        let label = if self.video.muted {
+            "Muted".into()
+        } else {
+            format!("Volume {:.0}%", self.video.volume * 100.0)
+        };
+        self.show_video_osd(label, cx);
     }
 
     pub(in crate::gallery) fn video_toggle_playback(

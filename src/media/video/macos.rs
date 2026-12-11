@@ -218,7 +218,6 @@ impl VideoPlayer {
     }
 
     /// Playback speed clamped to `RATE_RANGE`. Pitch is preserved.
-    #[allow(dead_code)]
     pub(crate) fn set_rate(&mut self, rate: f32) {
         if !rate.is_finite() {
             return;
@@ -229,7 +228,6 @@ impl VideoPlayer {
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn set_looping(&mut self, looping: bool) {
         self.snapshot.looping = looping;
     }

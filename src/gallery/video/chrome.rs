@@ -97,10 +97,12 @@ impl Gallery {
     }
 
     /// Chrome may hide only while a clip plays with nothing holding it up:
-    /// never while paused, over chrome, scrubbing, or with a menu open.
+    /// never while paused, over chrome, scrubbing, dragging volume, or with a menu open.
     fn chrome_may_hide(&self) -> bool {
         self.video_stage_up()
             && !self.video.chrome.over
+            && !self.video.speed_menu_open
+            && !self.video.volume_dragging
             && self
                 .video
                 .player

@@ -13,7 +13,7 @@ use futures::StreamExt;
 use gpui::{AnyView, AppContext, Bounds, Context, Entity, Pixels, Task, WeakEntity, Window};
 
 use crate::media::{
-    video::{LayerHost, PlaybackState, VideoPlayer, VideoSnapshot},
+    video::{should_auto_loop, LayerHost, PlaybackState, VideoPlayer, VideoSnapshot},
     Entry, MediaKind,
 };
 
@@ -99,17 +99,54 @@ pub(super) struct VideoViewState {
     first_frame_wait: Option<Instant>,
     /// The snapshot as of the last poll-driven render.
     rendered: VideoSnapshot,
-    // The only copy of the audio settings; each new player gets them.
+    // Audio settings persisted in `Prefs`; each new player gets them.
     volume: f32,
     muted: bool,
+    volume_dragging: bool,
+    /// Playback speed kept across clips during one Stage visit; resets on leave (§7).
+    rate: f32,
+    speed_menu_open: bool,
+    /// Manual loop toggle for this Stage visit (`None` = auto for ≤ 30 s clips).
+    loop_override: Option<bool>,
+    /// Transient centered OSD pill (speed, volume, seek, loop).
+    osd: Option<String>,
+    osd_gen: u64,
     resume: Option<Resume>,
     /// Separate playhead view so playhead ticks never re-render the gallery.
     playhead: Entity<Playhead>,
     chrome: Chrome,
 }
 
+/// Returns `(will_loop, is_auto)` for a clip's `duration` and optional session override.
+pub(super) fn resolve_loop(duration: Option<f64>, override_state: Option<bool>) -> (bool, bool) {
+    match override_state {
+        Some(manual) => (manual, false),
+        None => {
+            let auto = should_auto_loop(duration);
+            (auto, auto)
+        }
+    }
+}
+
+/// Formats a speed multiplier concisely: "0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×".
+pub(super) fn speed_label(rate: f32) -> String {
+    let rounded = (rate * 100.0).round() as i32;
+    if rounded % 100 == 0 {
+        format!("{}×", rounded / 100)
+    } else if rounded % 10 == 0 {
+        format!("{:.1}×", f32::from(rounded as i16) / 100.0)
+    } else {
+        format!("{:.2}×", f32::from(rounded as i16) / 100.0)
+    }
+}
+
 impl VideoViewState {
-    pub(super) fn new(gallery: WeakEntity<Gallery>, cx: &mut Context<Gallery>) -> Self {
+    pub(super) fn new(
+        gallery: WeakEntity<Gallery>,
+        volume: f32,
+        muted: bool,
+        cx: &mut Context<Gallery>,
+    ) -> Self {
         let playhead = cx.new(|_| Playhead::new(gallery));
         Self {
             generation: 0,
@@ -122,8 +159,14 @@ impl VideoViewState {
             first_frame: false,
             first_frame_wait: None,
             rendered: VideoSnapshot::default(),
-            volume: 1.0,
-            muted: false,
+            volume: volume.clamp(0.0, 1.0),
+            muted,
+            volume_dragging: false,
+            rate: 1.0,
+            speed_menu_open: false,
+            loop_override: None,
+            osd: None,
+            osd_gen: 0,
             resume: None,
             playhead,
             chrome: Chrome::default(),
@@ -138,6 +181,63 @@ impl Gallery {
 
     pub(super) fn notify_playhead(&self, cx: &mut Context<Self>) {
         self.video.playhead.update(cx, |_, cx| cx.notify());
+    }
+
+    /// Resets per-Stage-visit settings (speed resets to 1×, loop override and menus clear).
+    pub(super) fn reset_video_visit(&mut self) {
+        self.video.rate = 1.0;
+        self.video.loop_override = None;
+        self.video.speed_menu_open = false;
+        self.video.volume_dragging = false;
+        self.video.osd = None;
+        self.video.osd_gen += 1;
+    }
+
+    pub(super) fn close_video_menus(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.video.speed_menu_open {
+            self.video.speed_menu_open = false;
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn effective_video_loop(&self) -> (bool, bool) {
+        let duration = self
+            .video
+            .player
+            .as_ref()
+            .and_then(|p| p.snapshot().duration);
+        resolve_loop(duration, self.video.loop_override)
+    }
+
+    pub(super) fn sync_video_loop(&mut self) {
+        let (will_loop, _) = self.effective_video_loop();
+        if let Some(player) = self.video.player.as_mut() {
+            if player.snapshot().looping != will_loop {
+                player.set_looping(will_loop);
+            }
+        }
+    }
+
+    pub(super) fn show_video_osd(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.video.osd = Some(text.into());
+        self.video.osd_gen += 1;
+        let gen = self.video.osd_gen;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1100))
+                .await;
+            this.update(cx, |this, cx| {
+                if this.video.osd_gen == gen {
+                    this.video.osd = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
     pub(super) fn selected_video_path(&self) -> Option<PathBuf> {
         self.selected.and_then(|i| match self.entries.get(i) {
@@ -210,6 +310,8 @@ impl Gallery {
         self.video.frames_running = false;
         self.video.first_frame = false;
         self.video.first_frame_wait = None;
+        self.video.speed_menu_open = false;
+        self.video.volume_dragging = false;
     }
 
     /// Hiding retains the selection and position, but reopening native
@@ -274,6 +376,9 @@ impl Gallery {
             Ok(mut player) => {
                 player.set_volume(self.video.volume);
                 player.set_muted(self.video.muted);
+                player.set_rate(self.video.rate);
+                let (will_loop, _) = resolve_loop(None, self.video.loop_override);
+                player.set_looping(will_loop);
                 // Both are queued until the player is ready. Autoplay by default
                 // unless a suspend explicitly parked the clip paused.
                 let autoplay = resume.as_ref().is_none_or(|r| r.playing);
@@ -327,7 +432,12 @@ impl Gallery {
         };
         let before = player.snapshot().clone();
         let polled = player.poll();
-        let need = if polled {
+        let duration_now = player.snapshot().duration;
+        let (will_loop, _) = resolve_loop(duration_now, self.video.loop_override);
+        if player.snapshot().looping != will_loop {
+            player.set_looping(will_loop);
+        }
+        let need = if polled || player.snapshot().looping != self.video.rendered.looping {
             render_need(&self.video.rendered, &before, player.snapshot())
         } else {
             RenderNeed::None
@@ -501,8 +611,8 @@ pub(super) fn slideshow_eligible(entry: &Entry) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        kept_position, opens_inline, render_need, slideshow_eligible, RenderNeed, Resume,
-        SessionId, VideoClose,
+        kept_position, opens_inline, render_need, resolve_loop, slideshow_eligible, speed_label,
+        RenderNeed, Resume, SessionId, VideoClose,
     };
     use crate::media::{
         video::{PlaybackState, VideoSnapshot},
@@ -602,6 +712,26 @@ mod tests {
         assert_eq!(kept(VideoClose::Leave), None);
         let saved = kept_position(VideoClose::Leave, None, at(12.0, false));
         assert_eq!(saved, None, "leaving forgets a hidden clip's position");
+    }
+
+    #[test]
+    fn loop_resolution_auto_loops_short_clips_until_manually_overridden() {
+        assert_eq!(resolve_loop(Some(14.0), None), (true, true));
+        assert_eq!(resolve_loop(Some(30.0), None), (true, true));
+        assert_eq!(resolve_loop(Some(30.1), None), (false, false));
+        assert_eq!(resolve_loop(None, None), (false, false));
+        assert_eq!(resolve_loop(Some(14.0), Some(false)), (false, false));
+        assert_eq!(resolve_loop(Some(188.0), Some(true)), (true, false));
+    }
+
+    #[test]
+    fn speed_labels_drop_trailing_zeros() {
+        assert_eq!(speed_label(0.5), "0.5×");
+        assert_eq!(speed_label(0.75), "0.75×");
+        assert_eq!(speed_label(1.0), "1×");
+        assert_eq!(speed_label(1.25), "1.25×");
+        assert_eq!(speed_label(1.5), "1.5×");
+        assert_eq!(speed_label(2.0), "2×");
     }
 
     #[test]
