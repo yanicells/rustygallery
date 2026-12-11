@@ -192,6 +192,12 @@ impl Gallery {
         let loading = self.loading;
         let count = self.entries.len();
         let visible_count = visible.len();
+        let name = self
+            .folder
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.folder.display().to_string());
+        let can_go_up = self.folder != self.base();
         div()
             .id("grid")
             .flex_1()
@@ -247,22 +253,25 @@ impl Gallery {
                             div()
                                 .text_lg()
                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                .child("Open a folder to start"),
+                                .child(format!("“{name}” has no photos or videos")),
                         )
                         .child(
                             div()
                                 .text_sm()
                                 .text_color(rgba(t.tx2))
-                                .child("Photos and videos in that folder show up here."),
+                                .child("Add some in Finder and they show up here."),
                         )
-                        .child(btn(
-                            "open-empty",
-                            "Open Folder",
-                            false,
-                            true,
-                            cx,
-                            |this, _, _, cx| this.pick_folder(cx),
-                        )),
+                        .child(if can_go_up {
+                            btn("empty-up", "Back to Enclosing Folder", false, true, cx, {
+                                |this, _, _, cx| this.go_parent(cx)
+                            })
+                            .into_any_element()
+                        } else {
+                            btn("empty-open", "Open Another Folder…", false, true, cx, {
+                                |this, _, _, cx| this.pick_folder(cx)
+                            })
+                            .into_any_element()
+                        }),
                 )
             })
             .when(!loading && count > 0 && visible_count == 0, |s| {
