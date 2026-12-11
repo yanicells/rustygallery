@@ -48,7 +48,7 @@ impl Gallery {
         let first_launch = self.first_launch();
         let has_subfolders = self.entries.iter().any(|e| matches!(e, Entry::Folder(_)));
         let label = (!self.loading && !first_launch)
-            .then(|| count_label(self.own_count(), self.filter, shown));
+            .then(|| count_label(self.own_count(), has_subfolders, self.filter, shown));
         let lead = if sidebar_shown { 10. } else { LIGHTS_W + 32. };
         // Back/forward, the 8 pt spacer, trailing padding and the row's gaps.
         let fixed = lead + 2. * 28. + 8. + 12. + 6. * 6.;
