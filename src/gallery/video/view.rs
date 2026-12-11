@@ -1,24 +1,24 @@
 //! The Stage for video: full-window black, the native layer underneath, and
 //! GPUI chrome floating above it in two scrims (spec §3 Stage, §7).
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui::{
     canvas, div, img, linear_color_stop, linear_gradient, prelude::*, px, relative, rgba,
-    AnyElement, Bounds, Context, DispatchPhase, Entity, Hsla, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, SharedString, Window,
+    Animation, AnimationExt, AnyElement, Bounds, Context, DispatchPhase, Entity, Hsla, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, SharedString, Window,
 };
 
 use crate::media::{
     video::{PlaybackState, VideoPlayer, SPEED_PRESETS},
-    MediaItem,
+    Entry, MediaItem, MediaKind,
 };
 use crate::ui::{icon, pill, text_tooltip, Icon, STAR};
 
-use super::super::{Gallery, RenameFocused, ToggleFullscreen, ToggleStar};
+use super::super::{Gallery, RenameFocused, RevealInFinder, ToggleFullscreen, ToggleStar};
 use super::chrome;
 use super::playhead::{seek_fraction, with_tabular, BAR_BOTTOM, BAR_H, PLAY_W, SIDE};
-use super::{speed_label, time};
+use super::{speed_label, time, STALL_DELAY};
 
 /// The stage is black in every theme (D28).
 pub(super) const STAGE_BG: u32 = 0x000000;
@@ -84,6 +84,8 @@ impl Gallery {
             .error
             .as_ref()
             .or_else(|| snapshot.and_then(|s| s.error.as_ref()));
+        let state = snapshot.map(|s| s.state);
+        let failed = error.is_some() || state == Some(PlaybackState::Failed);
         // A live player shows through a transparent stage.
         let transparent = self.video_layer_wanted();
         let entity = cx.entity();
@@ -96,12 +98,10 @@ impl Gallery {
             )
             .size_full()
             .into_any_element()
+        } else if failed {
+            self.render_video_failed(item, error.map(String::as_str), cx)
+                .into_any_element()
         } else {
-            let message = if error.is_some() {
-                "This video can't play here."
-            } else {
-                "Paused. Press Space to play."
-            };
             div()
                 .size_full()
                 .flex()
@@ -111,8 +111,7 @@ impl Gallery {
                 .gap_2()
                 .text_sm()
                 .text_color(white(0.65))
-                .child(message)
-                .children(error.map(|e| div().text_xs().text_color(white(0.45)).child(e.clone())))
+                .child("Paused. Press Space to play.")
                 .into_any_element()
         };
         // Until the layer shows a frame, the grid's poster stands in for it.
@@ -135,6 +134,14 @@ impl Gallery {
             .video
             .resume_pill
             .map(|pos| self.render_resume_pill(pos, cx));
+        let ended = (!failed && state == Some(PlaybackState::Ended))
+            .then(|| self.render_ended_overlay(index, cx));
+        let spinner = (transparent
+            && self
+                .video
+                .stalled_since
+                .is_some_and(|since| since.elapsed() >= STALL_DELAY))
+        .then(render_stall_spinner);
         let speed_menu = self
             .video
             .speed_menu_open
@@ -150,9 +157,11 @@ impl Gallery {
             .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(body)
             .children(poster)
-            .child(self.render_media_hits(cx))
+            .when(transparent, |s| s.child(self.render_media_hits(cx)))
             .children(chrome)
             .children(resume_pill)
+            .children(ended)
+            .children(spinner)
             .children(speed_menu)
             .children(osd)
             .into_any_element()
@@ -637,6 +646,285 @@ impl Gallery {
             )
     }
 
+    /// Unsupported or failed video card (D33): offers default app and Reveal in Finder.
+    fn render_video_failed(
+        &self,
+        item: &MediaItem,
+        error: Option<&str>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let ext = item
+            .path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_uppercase());
+        let reason = match ext.as_deref() {
+            Some("MKV") => {
+                "macOS can't decode MKV (Matroska) files. The file itself is fine.".to_string()
+            }
+            Some("WEBM") => "macOS can't decode WebM files. The file itself is fine.".to_string(),
+            Some("AVI") => "macOS can't decode AVI files. The file itself is fine.".to_string(),
+            _ => error
+                .unwrap_or("AVFoundation could not play this video.")
+                .to_string(),
+        };
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .max_w(px(420.0))
+                    .px(px(28.0))
+                    .py(px(24.0))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(icon(Icon::VideoBroken, 38.0, white(0.5)))
+                    .child(
+                        div()
+                            .mt(px(4.0))
+                            .text_size(px(16.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(white(0.95))
+                            .child("This video can't play here"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .text_color(white(0.6))
+                            .text_center()
+                            .child(reason),
+                    )
+                    .child(
+                        div()
+                            .mt(px(8.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(
+                                div()
+                                    .id("video-open-default")
+                                    .px(px(14.0))
+                                    .py(px(7.0))
+                                    .rounded(px(8.0))
+                                    .bg(rgba(0x0a84ffff))
+                                    .hover(|s| s.bg(rgba(0x3d9bffff)))
+                                    .text_size(px(13.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(white(1.0))
+                                    .cursor_pointer()
+                                    .child("Open in Default App")
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation();
+                                    })
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.play_in_system(window, cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("video-reveal-failed")
+                                    .px(px(14.0))
+                                    .py(px(7.0))
+                                    .rounded(px(8.0))
+                                    .bg(white(0.12))
+                                    .border_1()
+                                    .border_color(white(0.14))
+                                    .hover(|s| s.bg(white(0.2)))
+                                    .text_size(px(13.0))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(white(0.92))
+                                    .cursor_pointer()
+                                    .child("Reveal in Finder")
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation();
+                                    })
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.reveal_in_finder(&RevealInFinder, window, cx);
+                                    })),
+                            ),
+                    ),
+            )
+    }
+
+    /// Centred ended overlay: Replay (Space) beside Next item card (or end-of-folder).
+    fn render_ended_overlay(&self, index: usize, cx: &Context<Self>) -> impl IntoElement {
+        let next = self.next_media_non_wrapping(index);
+        let next_card = if let Some(next_idx) = next {
+            let next_pos = self.stage_position(next_idx).to_uppercase();
+            let (name, is_video, thumb) = match self.entries.get(next_idx) {
+                Some(Entry::Media(item)) => (
+                    item.name.clone(),
+                    item.kind == MediaKind::Video,
+                    self.thumbs.get(&item.path).cloned(),
+                ),
+                _ => (SharedString::from("Next"), false, None),
+            };
+            div()
+                .id("video-ended-next")
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .p(px(8.0))
+                .pr(px(16.0))
+                .rounded(px(10.0))
+                .bg(white(0.08))
+                .border_2()
+                .border_color(rgba(0x0a84ffff))
+                .hover(|s| s.bg(white(0.14)))
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.open_entry(next_idx, cx);
+                }))
+                .child(
+                    div()
+                        .w(px(96.0))
+                        .h(px(60.0))
+                        .rounded(px(6.0))
+                        .overflow_hidden()
+                        .bg(rgba(0x282830ff))
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when_some(thumb, |s, thumb| {
+                            s.child(img(thumb).size_full().object_fit(ObjectFit::Cover))
+                        })
+                        .when(is_video, |s| {
+                            s.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon(Icon::Play, 18.0, white(0.95))),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .max_w(px(180.0))
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(white(0.58))
+                                .child(format!("NEXT · {next_pos}")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(white(0.96))
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .child(name),
+                        )
+                        .child(div().mt(px(2.0)).flex().child(keycap("→"))),
+                )
+                .into_any_element()
+        } else {
+            let folder_name = self
+                .folder
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Folder".into());
+            div()
+                .id("video-ended-grid")
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(px(4.0))
+                .px(px(18.0))
+                .py(px(12.0))
+                .rounded(px(10.0))
+                .bg(white(0.08))
+                .border_2()
+                .border_color(rgba(0x0a84ffff))
+                .hover(|s| s.bg(white(0.14)))
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.close_stage(cx);
+                }))
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(white(0.58))
+                        .child(format!("END OF {}", folder_name.to_uppercase())),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(white(0.96))
+                        .child("Back to grid"),
+                )
+                .child(div().mt(px(2.0)).flex().child(keycap("Esc")))
+                .into_any_element()
+        };
+
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                pill()
+                    .id("video-ended-pill")
+                    .occlude()
+                    .p(px(8.0))
+                    .gap(px(8.0))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .id("video-ended-replay")
+                            .w(px(94.0))
+                            .h(px(76.0))
+                            .rounded(px(10.0))
+                            .border_1()
+                            .border_color(white(0.16))
+                            .bg(white(0.06))
+                            .hover(|s| s.bg(white(0.14)))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(5.0))
+                            .cursor_pointer()
+                            .child(icon(Icon::Replay, 18.0, white(0.95)))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(white(0.95))
+                                    .child("Replay"),
+                            )
+                            .child(keycap("Space"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_video_playback(cx);
+                            })),
+                    )
+                    .child(next_card),
+            )
+    }
+
     /// Status-slot resume pill (top-centre, 58 px from top, outside scrims; D10, §7).
     fn render_resume_pill(&self, position: f64, cx: &Context<Self>) -> impl IntoElement {
         let hours = self
@@ -845,6 +1133,53 @@ fn speed_step_cap(
             cx.stop_propagation();
             this.step_video_speed(delta, cx);
         }))
+}
+
+fn keycap(label: &'static str) -> impl IntoElement {
+    div()
+        .px(px(5.0))
+        .py(px(1.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(white(0.22))
+        .text_size(px(10.5))
+        .text_color(white(0.75))
+        .child(label)
+}
+
+/// Minimal activity indicator shown only after 300 ms of a real stall; no words (§7).
+fn render_stall_spinner() -> impl IntoElement {
+    const DOTS: usize = 8;
+    const RADIUS: f32 = 12.0;
+    const BOX: f32 = 32.0;
+    let ring = div().size(px(BOX)).relative().with_animation(
+        "video-stall-spinner",
+        Animation::new(Duration::from_millis(800)).repeat(),
+        move |el, delta| {
+            let head = delta * DOTS as f32;
+            el.children((0..DOTS).map(|i| {
+                let angle = (i as f32 / DOTS as f32) * std::f32::consts::TAU;
+                let x = BOX / 2.0 + RADIUS * angle.cos() - 2.5;
+                let y = BOX / 2.0 + RADIUS * angle.sin() - 2.5;
+                let dist = (head - i as f32).rem_euclid(DOTS as f32);
+                let alpha = (1.0 - dist / DOTS as f32).clamp(0.18, 0.95);
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .size(px(5.0))
+                    .rounded_full()
+                    .bg(white(alpha))
+            }))
+        },
+    );
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(pill().p(px(12.0)).rounded_full().child(ring))
 }
 
 fn render_osd(text: String) -> impl IntoElement {

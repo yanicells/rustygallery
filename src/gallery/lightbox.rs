@@ -44,6 +44,13 @@ impl Gallery {
         format!("{} of {}", pos + 1, imgs.len())
     }
 
+    /// The next visible media item in sequence order, without wrapping.
+    pub(super) fn next_media_non_wrapping(&self, current: usize) -> Option<usize> {
+        let imgs = self.visible_image_indices();
+        let pos = imgs.iter().position(|&i| i == current)?;
+        imgs.get(pos + 1).copied()
+    }
+
     pub(super) fn filmstrip_indices(&self, current: usize) -> Vec<usize> {
         let imgs = self.visible_image_indices();
         let Some(pos) = imgs.iter().position(|&i| i == current) else {

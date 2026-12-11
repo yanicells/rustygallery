@@ -1109,7 +1109,6 @@ impl Gallery {
         self.reload_open = ReloadOpen::Explicit;
     }
 
-    #[allow(dead_code)]
     pub(super) fn play_in_system(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.selected.and_then(|i| match self.entries.get(i) {
             Some(Entry::Media(m)) if m.kind == MediaKind::Video => Some(m.path.clone()),

@@ -47,6 +47,8 @@ impl SessionId {
 /// How long the vsync poll waits for the layer's first frame once the player
 /// is ready. A later frame still shows natively; only the overlay goes early.
 const FIRST_FRAME_WAIT: Duration = Duration::from_secs(5);
+/// A real playback stall shows the spinner only after this delay (§7).
+pub(super) const STALL_DELAY: Duration = Duration::from_millis(300);
 
 /// Where the last closed player stood, so reopening the same video (after a
 /// folder refresh, hide/show, the system player or Retry) continues from there.
@@ -122,6 +124,9 @@ pub(super) struct VideoViewState {
     /// True after a frame step until play/seek/clip-change, showing tenths on the clock.
     stepping_tenths: bool,
     last_frame_step: Option<Instant>,
+    /// When a real mid-playback stall (`Waiting` after first frame) started.
+    stalled_since: Option<Instant>,
+    stall_gen: u64,
     resume: Option<Resume>,
     /// Separate playhead view so playhead ticks never re-render the gallery.
     playhead: Entity<Playhead>,
@@ -191,6 +196,8 @@ impl VideoViewState {
             positions: PositionStore::new(persisted),
             stepping_tenths: false,
             last_frame_step: None,
+            stalled_since: None,
+            stall_gen: 0,
             resume: None,
             playhead,
             chrome: Chrome::default(),
@@ -392,6 +399,8 @@ impl Gallery {
         self.video.volume_dragging = false;
         self.video.stepping_tenths = false;
         self.video.last_frame_step = None;
+        self.video.stalled_since = None;
+        self.video.stall_gen += 1;
         self.dismiss_resume_pill();
     }
 
@@ -548,10 +557,15 @@ impl Gallery {
                 stage_notify = true;
             }
         }
+        let snapshot_now = player.snapshot().clone();
         let restart_frames = player.needs_frames() && !self.video.frames_running;
+        let is_stalled = snapshot_now.state == PlaybackState::Waiting
+            && self.video.first_frame
+            && !player.is_scrubbing();
+        self.update_stall_state(is_stalled, cx);
         match need {
             RenderNeed::Stage => {
-                self.video.rendered = player.snapshot().clone();
+                self.video.rendered = snapshot_now;
                 if self.video.rendered.state == PlaybackState::Ended {
                     if let Some(path) = self.video.identity.as_ref().map(|id| id.path.clone()) {
                         if self.video.positions.clear_clip(&path) {
@@ -569,7 +583,7 @@ impl Gallery {
                 cx.notify();
             }
             RenderNeed::Playhead => {
-                self.video.rendered = player.snapshot().clone();
+                self.video.rendered = snapshot_now;
                 self.notify_playhead(cx);
                 if stage_notify || restart_frames {
                     cx.notify();
@@ -577,7 +591,7 @@ impl Gallery {
             }
             RenderNeed::None => {
                 if stage_notify || restart_frames {
-                    self.video.rendered = player.snapshot().clone();
+                    self.video.rendered = snapshot_now;
                     self.notify_playhead(cx);
                     cx.notify();
                 }
@@ -648,6 +662,29 @@ impl Gallery {
             });
         } else {
             self.video.frames_running = false;
+        }
+    }
+
+    fn update_stall_state(&mut self, stalled: bool, cx: &mut Context<Self>) {
+        if stalled {
+            if self.video.stalled_since.is_none() {
+                self.video.stalled_since = Some(Instant::now());
+                self.video.stall_gen += 1;
+                let gen = self.video.stall_gen;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(STALL_DELAY).await;
+                    this.update(cx, |this, cx| {
+                        if this.video.stall_gen == gen && this.video.stalled_since.is_some() {
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+        } else if self.video.stalled_since.take().is_some() {
+            self.video.stall_gen += 1;
+            cx.notify();
         }
     }
 }
