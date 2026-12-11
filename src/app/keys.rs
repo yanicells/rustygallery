@@ -66,6 +66,8 @@ cmd-ctrl-f Gallery ToggleFullscreen
 ] Gallery RotateRight
 shift-left Video VideoSeekBack
 shift-right Video VideoSeekForward
+left Video VideoSeekBack
+right Video VideoSeekForward
 m Video VideoMute
 ctrl-cmd-s * ToggleSidebar
 tab Browse SidebarTab
@@ -101,6 +103,14 @@ const ADDED_DEFAULTS: &[(&str, &str, &str)] = &[
     ("end", "Browse", "GoEnd"),
     ("pageup", "Browse", "PageUp"),
     ("pagedown", "Browse", "PageDown"),
+];
+
+/// Added bindings that deliberately take over a `Gallery` key while a video is
+/// shown. Older key files get each one unless the key is already bound in its
+/// own context.
+const ADDED_OVERRIDES: &[(&str, &str, &str)] = &[
+    ("left", "Video", "VideoSeekBack"),
+    ("right", "Video", "VideoSeekForward"),
 ];
 
 pub fn path() -> std::path::PathBuf {
@@ -159,20 +169,31 @@ fn load() -> Result<Vec<KeyBinding>, ()> {
 
 /// Extend older maps in memory, preserving every key the user has already bound.
 fn with_added_defaults(mut bindings: Vec<KeyBinding>) -> Vec<KeyBinding> {
+    add_missing(&mut bindings, ADDED_DEFAULTS, true);
+    add_missing(&mut bindings, ADDED_OVERRIDES, false);
+    bindings
+}
+
+/// Push each entry whose key isn't bound in its own context (or in `Gallery`
+/// too, when `gallery_blocks` is set).
+fn add_missing(
+    bindings: &mut Vec<KeyBinding>,
+    entries: &[(&str, &str, &str)],
+    gallery_blocks: bool,
+) {
     let gallery = KeyBindingContextPredicate::parse("Gallery").ok();
-    for &(keys, context, action) in ADDED_DEFAULTS {
+    for &(keys, context, action) in entries {
         let context = (context != "*").then_some(context);
         let extra = binding(keys, context, action).expect("valid added default");
         let taken = bindings.iter().any(|existing| {
             existing.keystrokes() == extra.keystrokes()
                 && (existing.predicate() == extra.predicate()
-                    || existing.predicate().as_deref() == gallery.as_ref())
+                    || (gallery_blocks && existing.predicate().as_deref() == gallery.as_ref()))
         });
         if !taken {
             bindings.push(extra);
         }
     }
-    bindings
 }
 
 fn parse(text: &str) -> Result<Vec<KeyBinding>, ()> {
@@ -323,7 +344,7 @@ mod tests {
         assert_eq!(m.len(), 1);
         assert_eq!(m[0].action().name(), action);
         let added = bindings.len();
-        assert_eq!(added, ADDED_DEFAULTS.len());
+        assert_eq!(added, ADDED_DEFAULTS.len() + ADDED_OVERRIDES.len());
         assert_eq!(with_added_defaults(bindings).len(), added);
     }
 
@@ -336,5 +357,31 @@ mod tests {
             .map(|b| b.action().name())
             .collect();
         assert_eq!(shift_left.len(), 2);
+    }
+
+    fn actions_for(bindings: &[KeyBinding], key: &str) -> Vec<&'static str> {
+        let keystrokes = binding(key, None, "Quit").unwrap().keystrokes().to_vec();
+        bindings
+            .iter()
+            .filter(|b| b.keystrokes() == keystrokes)
+            .map(|b| b.action().name())
+            .collect()
+    }
+
+    #[test]
+    fn old_keys_file_gets_plain_arrow_seek_in_video() {
+        let bindings =
+            with_added_defaults(parse("left Gallery MoveLeft\nright Gallery MoveRight\n").unwrap());
+        assert_eq!(
+            actions_for(&bindings, "left"),
+            ["gallery::MoveLeft", "gallery::VideoSeekBack"]
+        );
+        assert_eq!(
+            actions_for(&bindings, "right"),
+            ["gallery::MoveRight", "gallery::VideoSeekForward"]
+        );
+
+        let custom = with_added_defaults(parse("left Video VideoMute\n").unwrap());
+        assert_eq!(actions_for(&custom, "left"), ["gallery::VideoMute"]);
     }
 }
