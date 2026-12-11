@@ -106,7 +106,7 @@ impl Gallery {
             .bg(lightbox)
             .text_xs()
             .text_color(rgb(t.text_dim))
-            .child("Space play/pause  ·  ← → seek 5 s  ·  ↑ ↓ volume  ·  M mute  ·  Esc back");
+            .child("Space play/pause  ·  ← → seek 5 s  ·  M mute  ·  Esc back");
 
         div()
             .id("video-lightbox")
