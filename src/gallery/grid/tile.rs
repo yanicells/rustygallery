@@ -4,14 +4,15 @@
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::{
-    div, img, prelude::*, px, rgba, AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent,
-    ObjectFit, Window,
+    div, img, prelude::*, px, relative, rgba, AnyElement, ClickEvent, Context, MouseButton,
+    MouseDownEvent, ObjectFit, Window,
 };
 
 use crate::media::{MediaItem, MediaKind};
 use crate::ui::{fit, icon, text_tooltip, Icon, Theme, STAR};
 
 use super::super::drag::{drag_preview, TileDrag};
+use super::super::video::time::duration_label;
 use super::super::Gallery;
 
 /// Formats the video engine can't play inline (AVFoundation).
@@ -20,6 +21,8 @@ const UNPLAYABLE: &[&str] = &["mkv", "webm", "avi"];
 /// Dark pills on thumbnails: the same in both themes.
 const SCRIM_PILL: u32 = 0x000000a8;
 const BADGE_BG: u32 = 0x0000008c;
+/// Resume bar track (black 45%) in both themes (D26).
+const RESUME_TRACK: u32 = 0x00000073;
 /// The selection wash: the accent at 16%.
 const SELECT_TINT: u32 = 0x0a84ff29;
 
@@ -96,6 +99,13 @@ impl Gallery {
         let thumb = self.thumbs.get(&item.path).cloned();
         let drag = self.drag_paths(index, selected_drag);
         let format = unplayable_format(item);
+        let duration = (item.kind == MediaKind::Video && format.is_none())
+            .then(|| self.video_durations.get(&item.path).copied())
+            .flatten();
+        let duration_text = duration.and_then(duration_label);
+        let resume_frac = (item.kind == MediaKind::Video && format.is_none())
+            .then(|| self.video.positions.resume_fraction(&item.path, duration))
+            .flatten();
         let name = item.name.clone();
 
         let body = if let Some(thumb) = thumb {
@@ -212,8 +222,20 @@ impl Gallery {
                                 .bottom(px(7.))
                                 .child(match format {
                                     Some(ext) => format_pill(ext).into_any_element(),
-                                    None => play_pill(None, 11.).into_any_element(),
+                                    None => play_pill(duration_text, 11.).into_any_element(),
                                 }),
+                        )
+                    })
+                    .when_some(resume_frac, |s, frac| {
+                        s.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .h(px(3.))
+                                .bg(rgba(RESUME_TRACK))
+                                .child(div().h_full().w(relative(frac)).bg(gpui::white())),
                         )
                     })
                     .when(checked, |s| {

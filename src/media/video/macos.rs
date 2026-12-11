@@ -4,18 +4,26 @@ use std::{
     path::Path,
     ptr::NonNull,
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use block2::RcBlock;
-use objc2::{rc::Retained, MainThreadMarker};
+use objc2::{
+    rc::{autoreleasepool, Retained},
+    MainThreadMarker,
+};
 use objc2_av_foundation::{
-    AVMediaTypeVideo, AVPlayer, AVPlayerActionAtItemEnd, AVPlayerItem, AVPlayerItemStatus,
-    AVPlayerStatus, AVPlayerTimeControlStatus, AVURLAsset,
+    AVAudioTimePitchAlgorithmSpectral, AVMediaTypeVideo, AVPlayer, AVPlayerActionAtItemEnd,
+    AVPlayerItem, AVPlayerItemStatus, AVPlayerStatus, AVPlayerTimeControlStatus, AVURLAsset,
+    NSValueAVFoundationExtensions,
 };
 use objc2_core_media::{kCMTimeZero, CMTime};
 use objc2_foundation::NSURL;
 
-use super::{bounded_seek, PlaybackState, VideoSnapshot, Wake};
+use super::{bounded_seek, PlaybackState, VideoSnapshot, Wake, RATE_RANGE};
+
+/// How long a frame step keeps the playhead polling for the landed position.
+const STEP_SETTLE: Duration = Duration::from_millis(300);
 
 mod chase;
 mod layer;
@@ -47,6 +55,8 @@ pub(crate) struct VideoPlayer {
     chase: SeekChase,
     wants_playback: bool,
     ready: bool,
+    /// Keeps vsync polling briefly after a frame step so `currentTime` updates.
+    step_until: Option<Instant>,
 }
 
 impl VideoPlayer {
@@ -61,6 +71,10 @@ impl VideoPlayer {
         let (asset, item, player) = unsafe {
             let asset = AVURLAsset::URLAssetWithURL_options(&url, None);
             let item = AVPlayerItem::playerItemWithAsset(&asset, mtm);
+            // Preserve pitch across all supported playback speeds.
+            if let Some(algorithm) = AVAudioTimePitchAlgorithmSpectral {
+                item.setAudioTimePitchAlgorithm(algorithm);
+            }
             let player = AVPlayer::playerWithPlayerItem(Some(&item), mtm);
             player.setActionAtItemEnd(AVPlayerActionAtItemEnd::Pause);
             (asset, item, player)
@@ -85,6 +99,7 @@ impl VideoPlayer {
             chase: SeekChase::default(),
             wants_playback: false,
             ready: false,
+            step_until: None,
         })
     }
 
@@ -106,7 +121,8 @@ impl VideoPlayer {
     /// True while the playhead moves, which no native event reports. Loading,
     /// stalls, landed seeks and play/pause all wake the owner by themselves.
     pub(crate) fn needs_frames(&self) -> bool {
-        self.native.is_some() && self.snapshot.state == PlaybackState::Playing
+        self.native.is_some()
+            && (self.snapshot.state == PlaybackState::Playing || self.step_until.is_some())
     }
 
     pub(crate) fn snapshot(&self) -> &VideoSnapshot {
@@ -173,6 +189,45 @@ impl VideoPlayer {
     /// (the window lost focus mid-drag).
     pub(crate) fn cancel_scrub(&mut self) {
         self.chase.cancel_scrub();
+    }
+
+    /// Pauses and steps `frames` frames (negative steps back).
+    pub(crate) fn step_frame(&mut self, frames: i32) {
+        if !self.ready || frames == 0 {
+            return;
+        }
+        self.pause();
+        let Some(native) = &self.native else { return };
+        // SAFETY: Main-thread item calls; stepping is only issued when supported.
+        unsafe {
+            let supported = if frames > 0 {
+                native.item.canStepForward()
+            } else {
+                native.item.canStepBackward()
+            };
+            if !supported {
+                return;
+            }
+            native.item.stepByCount(frames as isize);
+        }
+        self.chase.clear_ended();
+        self.step_until = Some(Instant::now() + STEP_SETTLE);
+        self.derive_state();
+    }
+
+    /// Playback speed clamped to `RATE_RANGE`. Pitch is preserved.
+    pub(crate) fn set_rate(&mut self, rate: f32) {
+        if !rate.is_finite() {
+            return;
+        }
+        self.snapshot.rate = rate.clamp(RATE_RANGE.0, RATE_RANGE.1);
+        if self.wants_playback && self.ready && !self.chase.busy() {
+            self.resume();
+        }
+    }
+
+    pub(crate) fn set_looping(&mut self, looping: bool) {
+        self.snapshot.looping = looping;
     }
 
     fn start_playback(&mut self) {
@@ -252,6 +307,7 @@ impl VideoPlayer {
         self.chase = SeekChase::default();
         self.wants_playback = false;
         self.ready = false;
+        self.step_until = None;
         if self.snapshot.state != PlaybackState::Failed {
             self.snapshot.state = PlaybackState::Paused;
         }
@@ -263,11 +319,11 @@ impl VideoPlayer {
         self.dispose();
     }
 
-    /// Starts the native player at normal speed.
+    /// Starts or updates the native player at the active playback rate.
     fn resume(&self) {
         if let Some(native) = &self.native {
             // SAFETY: NativePlayer is confined to this main-thread backend.
-            unsafe { native.player.play() };
+            unsafe { native.player.setRate(self.snapshot.rate) };
         }
     }
 
@@ -421,12 +477,13 @@ impl VideoPlayer {
             return;
         };
         // SAFETY: Main-thread player/item reads.
-        let (time, rate, control, item_duration) = unsafe {
+        let (time, rate, control, item_duration, ranges) = unsafe {
             (
                 native.player.currentTime(),
                 native.player.rate(),
                 native.player.timeControlStatus(),
                 native.item.duration(),
+                native.item.loadedTimeRanges(),
             )
         };
         // Some files only know their duration after ReadyToPlay; without one
@@ -443,14 +500,35 @@ impl VideoPlayer {
             // Any stop but the end means something outside the app (for
             // example an audio route change) or AVPlayer itself paused it.
             if reached_end || (self.wants_playback && rate == 0.0) {
-                self.wants_playback = false;
                 if self
                     .chase
                     .stopped(self.snapshot.position, duration, reached_end)
                 {
-                    self.snapshot.position = duration.unwrap_or(self.snapshot.position);
+                    if self.snapshot.looping {
+                        // Replay from the start seamlessly when looping is active.
+                        self.wants_playback = true;
+                        self.seek_to(0.0);
+                    } else {
+                        self.wants_playback = false;
+                        self.snapshot.position = duration.unwrap_or(self.snapshot.position);
+                    }
+                } else {
+                    self.wants_playback = false;
                 }
             }
+        }
+        self.snapshot.buffered = ranges
+            .iter()
+            .filter_map(|value| {
+                // SAFETY: loadedTimeRanges holds NSValue-wrapped CMTimeRanges.
+                let range = unsafe { value.CMTimeRangeValue() };
+                let start = finite_seconds(range.start)?;
+                let end = start + finite_seconds(range.duration)?;
+                (start <= self.snapshot.position + 0.5).then_some(end)
+            })
+            .reduce(f64::max);
+        if self.step_until.is_some_and(|until| Instant::now() >= until) {
+            self.step_until = None;
         }
         self.derive_state();
         if self.snapshot.state == PlaybackState::Waiting
@@ -471,8 +549,22 @@ impl Drop for VideoPlayer {
     }
 }
 
+/// Reads a video's duration in seconds off the main thread.
+pub(crate) fn probe_video_duration(path: &Path) -> Option<f64> {
+    autoreleasepool(|_| {
+        let url = file_url(path).ok()?;
+        // SAFETY: Local AVURLAsset created and queried solely on this thread.
+        #[allow(deprecated)]
+        let duration = unsafe {
+            let asset = AVURLAsset::URLAssetWithURL_options(&url, None);
+            asset.duration()
+        };
+        finite_seconds(duration).filter(|d| *d > 0.0)
+    })
+}
+
 /// A file URL for `path`, made absolute first.
-fn file_url(path: &Path) -> Result<Retained<NSURL>, String> {
+pub(super) fn file_url(path: &Path) -> Result<Retained<NSURL>, String> {
     let path = std::path::absolute(path).map_err(|e| format!("Could not open video: {e}"))?;
     let path = CString::new(path.as_os_str().as_bytes())
         .map_err(|_| "The video path contains an invalid character.")?;

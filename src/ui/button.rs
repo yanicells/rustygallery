@@ -76,20 +76,6 @@ pub fn seg<T: 'static>(
         .on_click(cx.listener(on_click))
 }
 
-pub fn seg_disabled(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-) -> impl IntoElement {
-    div()
-        .id(id.into())
-        .px_2()
-        .py_1()
-        .rounded_sm()
-        .text_sm()
-        .text_color(rgb(Theme::current().text_hint))
-        .child(label.into())
-}
-
 /// A 28 pt square icon button in titlebar style, shared by the titlebar and
 /// the sidebar.
 pub fn icon_button(

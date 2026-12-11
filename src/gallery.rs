@@ -112,6 +112,16 @@ actions!(
         VideoTogglePlayback,
         VideoSeekBack,
         VideoSeekForward,
+        VideoSeekBack10,
+        VideoSeekForward10,
+        VideoFrameBack,
+        VideoFrameForward,
+        VideoSpeedDown,
+        VideoSpeedUp,
+        VideoSeekStart,
+        VideoSeekEnd,
+        VideoToggleLoop,
+        VideoToggleChrome,
         VideoMute,
         VideoVolumeUp,
         VideoVolumeDown,
@@ -173,6 +183,7 @@ pub struct Gallery {
     entries: Vec<Entry>,
     thumbs: HashMap<PathBuf, Arc<Image>>,
     failed_thumbs: HashSet<PathBuf>,
+    video_durations: HashMap<PathBuf, f64>,
     preview_gen: u64,
     prefs: Prefs,
     loading: bool,
@@ -242,12 +253,14 @@ impl Gallery {
         let sort = SortKey::from_pref(&prefs.sort);
         let sort_desc = prefs.sort_desc;
         let sidebar = SidebarState::new(prefs.sidebar_width, prefs.sidebar_hidden);
+        let video = VideoViewState::new(cx.weak_entity(), &prefs, cx);
         let mut gallery = Self {
             root: folder.clone(),
             folder: folder.clone(),
             entries: Vec::new(),
             thumbs: HashMap::new(),
             failed_thumbs: HashSet::new(),
+            video_durations: HashMap::new(),
             preview_gen: 0,
             prefs,
             loading: false,
@@ -264,7 +277,7 @@ impl Gallery {
             anchor: None,
             selected: None,
             viewer: ViewerState::default(),
-            video: VideoViewState::default(),
+            video,
             playback_hidden: false,
             slideshow: false,
             slideshow_gen: 0,
@@ -313,7 +326,7 @@ impl Gallery {
         }));
         gallery._quit = Some(cx.on_app_quit(|this, _| {
             this.stop_slideshow();
-            this.dispose_video();
+            this.close_video(VideoClose::Leave);
             this.prefs.save();
             async {}
         }));
@@ -567,6 +580,9 @@ impl Gallery {
             self.close_browse_menu(cx);
             return;
         }
+        if self.close_video_menus(cx) {
+            return;
+        }
         if matches!(self.clip, Some(Clip::Cut(_))) {
             self.clip = None;
             cx.notify();
@@ -590,9 +606,11 @@ impl Gallery {
             return false;
         }
         self.close_video(VideoClose::Leave);
+        self.reset_video_visit();
         self.reset_viewer(cx);
         self.selected = None;
         self.stop_slideshow();
+        self.notify_playhead(cx);
         cx.notify();
         true
     }
@@ -815,6 +833,9 @@ impl Gallery {
     }
 
     fn toggle_flat(&mut self, _: &ToggleFlat, _: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_video_path().is_some() {
+            return;
+        }
         self.prefs.flat_mode = !self.prefs.flat_mode;
         self.prefs.save();
         let folder = self.folder.clone();
@@ -1032,10 +1053,16 @@ impl Gallery {
     }
 
     fn filter_all(&mut self, _: &FilterAll, _: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_video_path().is_some() {
+            return;
+        }
         self.set_filter(Filter::All, cx);
     }
     fn filter_images(&mut self, _: &FilterImages, _: &mut Window, cx: &mut Context<Self>) {
-        if self.selected.is_some() && self.selected_video_path().is_none() && !self.viewer.peek {
+        if self.selected_video_path().is_some() {
+            return;
+        }
+        if self.selected.is_some() && !self.viewer.peek {
             self.viewer.exif = !self.viewer.exif;
             cx.notify();
             return;
@@ -1043,9 +1070,15 @@ impl Gallery {
         self.set_filter(Filter::Images, cx);
     }
     fn filter_videos(&mut self, _: &FilterVideos, _: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_video_path().is_some() {
+            return;
+        }
         self.set_filter(Filter::Videos, cx);
     }
     fn filter_favorites(&mut self, _: &FilterFavorites, _: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_video_path().is_some() {
+            return;
+        }
         self.set_filter(Filter::Favorites, cx);
     }
 

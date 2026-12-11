@@ -5,7 +5,7 @@ mod text;
 mod theme;
 mod tooltip;
 
-pub use button::{btn, icon_button, seg, seg_disabled, segmented};
+pub use button::{btn, icon_button, seg, segmented};
 pub use icon::{icon, Assets, Icon};
 pub use menu::{menu_header, menu_item, menu_panel, menu_separator, pill};
 pub use text::{fit, line_break, text_width};

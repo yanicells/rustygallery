@@ -24,6 +24,12 @@ pub struct Prefs {
     pub sidebar_hidden: bool,
     /// The folder Browse showed last, restored at launch when still in the library.
     pub last_view: Option<PathBuf>,
+    /// Player audio level in [0.0, 1.0], persisted across sessions (§7).
+    pub video_volume: f32,
+    /// Player mute state, persisted across sessions (§7).
+    pub video_muted: bool,
+    /// Persisted resume points `(path, position, duration)` for clips > 2 min, newest first.
+    pub video_positions: Vec<(PathBuf, f64, f64)>,
 }
 
 impl Default for Prefs {
@@ -44,6 +50,9 @@ impl Default for Prefs {
             sidebar_width: None,
             sidebar_hidden: false,
             last_view: None,
+            video_volume: 1.0,
+            video_muted: false,
+            video_positions: Vec::new(),
         }
     }
 }
@@ -114,10 +123,32 @@ impl Prefs {
                             prefs.sidebar_hidden = true;
                         } else if let Some(value) = line.strip_prefix("last_view=") {
                             prefs.last_view = Some(PathBuf::from(value));
+                        } else if let Some(value) = line.strip_prefix("video_volume=") {
+                            if let Ok(v) = value.parse::<f32>() {
+                                if v.is_finite() {
+                                    prefs.video_volume = v.clamp(0.0, 1.0);
+                                }
+                            }
+                        } else if line == "video_muted=1" {
+                            prefs.video_muted = true;
+                        } else if line == "video_muted=0" {
+                            prefs.video_muted = false;
                         }
                     }
                 },
                 "[favorites]" => prefs.favorites.push(PathBuf::from(line)),
+                "[video_positions]" => {
+                    let mut parts = line.splitn(3, '\t');
+                    if let (Some(pos), Some(dur), Some(path)) =
+                        (parts.next(), parts.next(), parts.next())
+                    {
+                        if let (Ok(pos), Ok(dur)) = (pos.parse::<f64>(), dur.parse::<f64>()) {
+                            if pos.is_finite() && dur.is_finite() && pos > 0.0 && dur > 0.0 {
+                                prefs.video_positions.push((PathBuf::from(path), pos, dur));
+                            }
+                        }
+                    }
+                }
                 "[ignore]" => {
                     if !saw_ignore {
                         prefs.ignore.clear();
@@ -197,6 +228,13 @@ impl Prefs {
             out.push_str(&path.to_string_lossy());
             out.push('\n');
         }
+        out.push_str(&format!(
+            "video_volume={:.3}\n",
+            self.video_volume.clamp(0.0, 1.0)
+        ));
+        if self.video_muted {
+            out.push_str("video_muted=1\n");
+        }
         if let Some((x, y, w, h)) = self.window {
             out.push_str("\n[window]\n");
             out.push_str(&format!("x={x}\ny={y}\nw={w}\nh={h}\n"));
@@ -220,6 +258,12 @@ impl Prefs {
         for p in &self.favorites {
             out.push_str(&p.to_string_lossy());
             out.push('\n');
+        }
+        if !self.video_positions.is_empty() {
+            out.push_str("\n[video_positions]\n");
+            for (path, pos, dur) in self.video_positions.iter().take(200) {
+                out.push_str(&format!("{pos:.2}\t{dur:.2}\t{}\n", path.to_string_lossy()));
+            }
         }
         out
     }
@@ -290,6 +334,8 @@ impl Prefs {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::Prefs;
 
     #[test]
@@ -320,6 +366,40 @@ mod tests {
         assert!(restored.sidebar_hidden);
         assert_eq!(restored.last_view, prefs.last_view);
         assert_eq!(Prefs::parse("").sidebar_width, None);
+    }
+
+    #[test]
+    fn video_audio_prefs_round_trip_and_clamp() {
+        let prefs = Prefs {
+            video_volume: 0.65,
+            video_muted: true,
+            ..Prefs::default()
+        };
+        let restored = Prefs::parse(&prefs.serialize());
+        assert!((restored.video_volume - 0.65).abs() < 0.002);
+        assert!(restored.video_muted);
+
+        let clamped = Prefs::parse("[flags]\nvideo_volume=2.5\n");
+        assert_eq!(clamped.video_volume, 1.0);
+        let invalid = Prefs::parse("[flags]\nvideo_volume=NaN\n");
+        assert_eq!(invalid.video_volume, 1.0);
+    }
+
+    #[test]
+    fn video_positions_round_trip_with_spaces_in_paths() {
+        let prefs = Prefs {
+            video_positions: vec![
+                (
+                    PathBuf::from("/Photos/My Trip/harbor dusk.mov"),
+                    64.25,
+                    188.0,
+                ),
+                (PathBuf::from("/Photos/talk.mp4"), 300.5, 600.0),
+            ],
+            ..Prefs::default()
+        };
+        let restored = Prefs::parse(&prefs.serialize());
+        assert_eq!(restored.video_positions, prefs.video_positions);
     }
 
     #[test]

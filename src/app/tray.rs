@@ -17,7 +17,7 @@ use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder,
 };
 
-use crate::gallery::Gallery;
+use super::shell::{update_gallery, Shell};
 use crate::media::preview_jpeg;
 use crate::prefs::Prefs;
 
@@ -44,15 +44,15 @@ struct TrayUi {
     hidden: bool,
 }
 
-pub(crate) fn install(handle: WindowHandle<Gallery>, cx: &mut App) {
+pub(crate) fn install(handle: WindowHandle<Shell>, cx: &mut App) {
     let Ok(ui) = TrayUi::build() else {
         return;
     };
     let ui = Rc::new(RefCell::new(ui));
     let close_ui = ui.clone();
     if handle
-        .update(cx, |_, window, cx| {
-            let gallery = cx.weak_entity();
+        .update(cx, |shell, window, cx| {
+            let gallery = shell.gallery().downgrade();
             window.on_window_should_close(cx, move |_, cx| {
                 gallery
                     .update(cx, |gallery, cx| gallery.hide_playback(cx))
@@ -104,18 +104,18 @@ pub(crate) fn install(handle: WindowHandle<Gallery>, cx: &mut App) {
     .detach();
 }
 
-fn dispatch(id: &str, handle: WindowHandle<Gallery>, cx: &mut App, ui: &Rc<RefCell<TrayUi>>) {
+fn dispatch(id: &str, handle: WindowHandle<Shell>, cx: &mut App, ui: &Rc<RefCell<TrayUi>>) {
     match id {
         "show" => {
             let hide = !ui.borrow().hidden;
             if hide {
-                let _ = handle.update(cx, |gallery, _, cx| gallery.hide_playback(cx));
+                let _ = update_gallery(handle, cx, |gallery, _, cx| gallery.hide_playback(cx));
                 ui.borrow_mut().set_hidden(true);
                 cx.hide();
             } else {
                 ui.borrow_mut().set_hidden(false);
                 cx.activate(true);
-                let _ = handle.update(cx, |gallery, window, cx| {
+                let _ = update_gallery(handle, cx, |gallery, window, cx| {
                     gallery.show_playback(cx);
                     window.activate_window();
                 });
@@ -124,7 +124,7 @@ fn dispatch(id: &str, handle: WindowHandle<Gallery>, cx: &mut App, ui: &Rc<RefCe
         "folder" => {
             ui.borrow_mut().set_hidden(false);
             cx.activate(true);
-            let _ = handle.update(cx, |gallery, window, cx| {
+            let _ = update_gallery(handle, cx, |gallery, window, cx| {
                 gallery.show_playback(cx);
                 window.activate_window();
                 gallery.pick_folder(cx);
@@ -137,7 +137,7 @@ fn dispatch(id: &str, handle: WindowHandle<Gallery>, cx: &mut App, ui: &Rc<RefCe
             };
             ui.borrow_mut().set_hidden(false);
             cx.activate(true);
-            let _ = handle.update(cx, |gallery, window, cx| {
+            let _ = update_gallery(handle, cx, |gallery, window, cx| {
                 gallery.show_playback(cx);
                 window.activate_window();
                 gallery.tray_open_path(path, cx);
@@ -148,7 +148,7 @@ fn dispatch(id: &str, handle: WindowHandle<Gallery>, cx: &mut App, ui: &Rc<RefCe
             let Some(path) = path else {
                 return;
             };
-            let _ = handle.update(cx, |_, _, cx| cx.reveal_path(&path));
+            let _ = update_gallery(handle, cx, |_, _, cx| cx.reveal_path(&path));
         }
         other if other.starts_with("saved:") || other.starts_with("recent:") => {
             let state = ui.borrow();
@@ -169,7 +169,7 @@ fn dispatch(id: &str, handle: WindowHandle<Gallery>, cx: &mut App, ui: &Rc<RefCe
             drop(state);
             ui.borrow_mut().set_hidden(false);
             cx.activate(true);
-            let _ = handle.update(cx, |gallery, window, cx| {
+            let _ = update_gallery(handle, cx, |gallery, window, cx| {
                 gallery.show_playback(cx);
                 window.activate_window();
                 gallery.tray_open_path(path, cx);

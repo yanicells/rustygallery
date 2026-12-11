@@ -68,17 +68,26 @@ pub fn first_frame_image(path: &Path) -> Option<Arc<Image>> {
 mod tests {
     use super::*;
     use image::{Rgba, RgbaImage};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn temp_png() -> std::path::PathBuf {
+    fn unique_temp_dir(tag: &str) -> std::path::PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "rusty-thumb-{}",
+            "rusty-thumb-{tag}-{}-{}-{id}",
+            std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
         ));
         fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn temp_png() -> std::path::PathBuf {
+        let dir = unique_temp_dir("png");
         let path = dir.join("alpha.png");
         let mut img = RgbaImage::new(16, 16);
         for pixel in img.pixels_mut() {
@@ -103,14 +112,7 @@ mod tests {
 
     /// A file in its own temp folder; `tag` keeps parallel tests apart.
     fn temp_file(tag: &str, bytes: &[u8]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "rusty-thumb-{tag}-{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = unique_temp_dir(tag);
         let path = dir.join(format!("{tag}.jpg"));
         fs::write(&path, bytes).unwrap();
         path
