@@ -165,7 +165,7 @@ impl Gallery {
     ) -> AnyElement {
         let t = Theme::current();
         let width = self.sidebar.width;
-        let first_launch = !self.prefs.seen_open;
+        let first_launch = self.first_launch();
         let mut body: Vec<AnyElement> = Vec::new();
         if first_launch {
             body.push(self.render_first_launch_sidebar());

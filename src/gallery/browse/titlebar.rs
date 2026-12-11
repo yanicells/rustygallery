@@ -43,7 +43,7 @@ impl Gallery {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = Theme::current();
-        let first_launch = !self.prefs.seen_open;
+        let first_launch = self.first_launch();
         let has_subfolders = self.entries.iter().any(|e| matches!(e, Entry::Folder(_)));
         let count = (!self.loading && !first_launch).then(|| {
             let label = count_label(self.own_count(), self.filter, shown);

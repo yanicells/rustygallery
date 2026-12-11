@@ -404,6 +404,10 @@ impl Gallery {
     }
 
     fn load_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        // Nothing is listed before the first folder is chosen (J1).
+        if self.first_launch() {
+            return;
+        }
         self.reset_viewer(cx);
         self.stop_slideshow();
         self.folder = folder.clone();
@@ -805,7 +809,6 @@ impl Gallery {
                 return;
             };
             this.update(cx, |this, cx| {
-                this.prefs.mark_opened();
                 this.switch_library(folder, cx);
             })
             .ok();

@@ -13,6 +13,7 @@ mod crumbs;
 mod history;
 mod pill;
 mod selection;
+mod start;
 mod summary;
 mod titlebar;
 
@@ -89,6 +90,12 @@ impl Gallery {
     /// Where crumbs start and `⌘↑` stops: the visited pin or the library root.
     pub(crate) fn base(&self) -> &Path {
         self.browse.visit.as_deref().unwrap_or(&self.root)
+    }
+
+    /// No folder has ever been opened: Browse shows the first-launch screen
+    /// and lists nothing until one is chosen (J1).
+    pub(crate) fn first_launch(&self) -> bool {
+        !self.prefs.seen_open
     }
 
     pub(crate) fn lit_row(&self) -> LitRow {
@@ -190,8 +197,12 @@ impl Gallery {
     }
 
     /// Launch: reopen the last view if it is still inside the library (D18),
-    /// else the library root. One load and no history entry.
+    /// else the library root. One load and no history entry. On first launch
+    /// nothing loads and the fallback folder is never recorded as a library.
     pub(crate) fn launch(&mut self, cx: &mut Context<Self>) {
+        if self.first_launch() {
+            return;
+        }
         let library = self.root.clone();
         let start = self
             .prefs
@@ -206,7 +217,11 @@ impl Gallery {
     /// Make `folder` the library and show it, as a history entry.
     pub(crate) fn switch_library(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         // A visit's folder is outside the library, so leaving one always records.
-        self.push_history(&folder, &folder);
+        // The first library has nothing behind it to go back to.
+        if !self.first_launch() {
+            self.push_history(&folder, &folder);
+        }
+        self.prefs.mark_opened();
         self.dispose_video();
         self.stop_slideshow();
         self.root = folder.clone();

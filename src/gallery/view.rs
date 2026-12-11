@@ -11,7 +11,11 @@ use super::{DropHint, Gallery};
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Theme::set_current(Theme::resolve(&self.prefs.theme, window.appearance()));
-        window.set_window_title(&format!("rusty — {}", self.folder.display()));
+        if self.first_launch() {
+            window.set_window_title("rusty");
+        } else {
+            window.set_window_title(&format!("rusty — {}", self.folder.display()));
+        }
         self.settle_sidebar(window);
 
         let selected = self.selected;
@@ -177,6 +181,9 @@ impl Gallery {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.first_launch() {
+            return self.render_first_launch(cx);
+        }
         let t = Theme::current();
         let loading = self.loading;
         let count = self.entries.len();
