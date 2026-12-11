@@ -83,6 +83,7 @@ cmd-l Video VideoToggleLoop
 alt-cmd-l Video VideoToggleLoop
 h Video VideoToggleChrome
 f Video ToggleFullscreen
+f Stage ToggleFullscreen
 m Video VideoMute
 ctrl-cmd-s * ToggleSidebar
 tab Browse SidebarTab
@@ -141,6 +142,7 @@ const ADDED_OVERRIDES: &[(&str, &str, &str)] = &[
     ("left", "Video", "VideoSeekBack"),
     ("right", "Video", "VideoSeekForward"),
     ("f", "Video", "ToggleFullscreen"),
+    ("f", "Stage", "ToggleFullscreen"),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -545,6 +547,28 @@ mod tests {
 
         let custom = with_added_defaults(parse("left Video VideoMute\n").unwrap());
         assert_eq!(actions_for(&custom, "left"), ["gallery::VideoMute"]);
+    }
+
+    #[test]
+    fn f_is_fullscreen_on_the_photo_stage_and_still_flat_in_browse() {
+        for bindings in [
+            parse(DEFAULT_KEYS).unwrap(),
+            with_added_defaults(parse("f Gallery ToggleFlat\n").unwrap()),
+        ] {
+            assert_eq!(
+                actions_for(&bindings, "f"),
+                [
+                    "gallery::ToggleFlat",
+                    "gallery::ToggleFullscreen",
+                    "gallery::ToggleFullscreen"
+                ]
+            );
+            let stage = KeyBindingContextPredicate::parse("Stage").unwrap();
+            assert!(bindings
+                .iter()
+                .any(|b| b.predicate().as_deref() == Some(&stage)
+                    && b.action().name() == "gallery::ToggleFullscreen"));
+        }
     }
 
     #[test]

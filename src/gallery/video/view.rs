@@ -30,6 +30,8 @@ const BOTTOM_CHROME_H: f32 = BAR_BOTTOM + BAR_H + 34.0;
 const ICON_BTN: f32 = 34.0;
 const SPEED_BTN_W: f32 = 46.0;
 const VOL_SLIDER_W: f32 = 80.0;
+/// Below this width the key legend would run into the clock or the controls.
+const LEGEND_MIN_W: f32 = 1000.0;
 
 pub(super) fn white(alpha: f32) -> Hsla {
     gpui::white().opacity(alpha)
@@ -266,12 +268,7 @@ impl Gallery {
         let starred = self.is_favorite(&item.path);
         let fullscreen = window.is_fullscreen();
         let left_inset = if fullscreen { 14.0 } else { 80.0 };
-        let back: SharedString = self
-            .folder
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "Back".into())
-            .into();
+        let back = self.stage_back_label();
         div()
             .id("video-top")
             .occlude()
@@ -445,6 +442,9 @@ impl Gallery {
             (Icon::Play, "Play (Space)")
         };
         let fullscreen = window.is_fullscreen();
+        let legend = (state != Some(PlaybackState::Ended)
+            && f32::from(window.viewport_size().width) >= LEGEND_MIN_W)
+            .then(render_key_legend);
         div()
             .id("video-bar")
             .occlude()
@@ -478,6 +478,7 @@ impl Gallery {
             )
             // Clock sits in this left slot, rendered by `Playhead`.
             .child(div().flex_1())
+            .children(legend)
             .child(self.render_video_speed_button(cx))
             .child(self.render_video_loop_button(cx))
             .child(self.render_video_volume(cx))
@@ -1260,4 +1261,43 @@ fn follow_volume_drag(entity: Entity<Gallery>, area: Bounds<Pixels>, window: &mu
             entity.update(cx, |g, cx| g.end_video_volume_drag(cx));
         }
     });
+}
+
+/// The player's keys, centred in the bar while the chrome is up, so they
+/// can be learned without a manual. Plain arrows seek here, not flip.
+fn render_key_legend() -> impl IntoElement {
+    let key = |k: &'static str| {
+        div()
+            .px(px(4.0))
+            .rounded(px(3.0))
+            .bg(white(0.14))
+            .text_color(white(0.9))
+            .child(k)
+    };
+    let item = |keys: &'static [&'static str], what: &'static str| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(3.0))
+            .children(keys.iter().map(|k| key(k)))
+            .child(div().ml(px(2.0)).child(what))
+    };
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(12.0))
+        .text_size(px(11.0))
+        .text_color(white(0.6))
+        .whitespace_nowrap()
+        .child(item(&["←", "→"], "5 s"))
+        .child(item(&["J", "L"], "10 s"))
+        .child(item(&[",", "."], "frame"))
+        .child(item(&["<", ">"], "speed"))
+        .child(item(&["M"], "mute"))
 }

@@ -16,7 +16,7 @@ impl Gallery {
         div()
             .id("toast")
             .absolute()
-            .bottom(px(48.))
+            .bottom(px(self.toast_bottom()))
             .left_0()
             .right_0()
             .flex()
@@ -48,5 +48,17 @@ impl Gallery {
                     }),
             )
             .into_any_element()
+    }
+
+    /// Clear of whatever owns the bottom edge: the photo filmstrip and hint,
+    /// the player's scrubber and bar, or Browse's selection pill.
+    fn toast_bottom(&self) -> f32 {
+        match self.selected {
+            Some(_) if self.video_stage_up() => 92.,
+            Some(_) if !self.viewer.peek => 116.,
+            Some(_) => 64.,
+            None if !self.checked.is_empty() => 80.,
+            None => 48.,
+        }
     }
 }

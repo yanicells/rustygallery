@@ -1,4 +1,4 @@
-use gpui::{div, prelude::*, px, rgb, Context, SharedString};
+use gpui::{div, prelude::*, px, rgb, Context, MouseButton, SharedString};
 
 use crate::ui::{btn, Theme};
 
@@ -28,11 +28,19 @@ impl Gallery {
             .items_start()
             .justify_center()
             .pt_16()
-            .bg(rgb(t.lightbox))
+            // A dim scrim, not an opaque sheet: the grid being searched stays
+            // visible behind the panel, and a click outside it closes search.
+            .bg(gpui::black().opacity(0.35))
             .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.close_search(&CloseSearch, window, cx)),
+            )
             .child(
                 div()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .w(px(420.))
+                    .shadow_lg()
                     .rounded_md()
                     .border_1()
                     .border_color(rgb(t.border))

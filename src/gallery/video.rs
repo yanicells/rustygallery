@@ -214,8 +214,11 @@ impl Gallery {
         self.video.identity.as_ref().map(|id| id.path.as_path())
     }
 
+    /// Redraws the playhead. Notifies by id rather than `update`, because the
+    /// playhead's own listeners (scrubber click, wheel) call into the gallery
+    /// while the playhead is leased, and a nested `update` panics.
     pub(super) fn notify_playhead(&self, cx: &mut Context<Self>) {
-        self.video.playhead.update(cx, |_, cx| cx.notify());
+        gpui::App::notify(cx, self.video.playhead.entity_id());
     }
 
     /// Resets per-Stage-visit settings (speed resets to 1×, loop override and menus clear).
