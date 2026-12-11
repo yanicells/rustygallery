@@ -97,7 +97,7 @@ impl Render for Playhead {
             position: snapshot.position,
             duration: snapshot.duration.filter(|d| d.is_finite() && *d > 0.0),
             buffered: snapshot.buffered,
-            tenths: false,
+            tenths: g.video.stepping_tenths,
             seekable: snapshot.duration.is_some(),
             scrubbing: player.is_scrubbing(),
         };

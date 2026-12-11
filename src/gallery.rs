@@ -112,6 +112,16 @@ actions!(
         VideoTogglePlayback,
         VideoSeekBack,
         VideoSeekForward,
+        VideoSeekBack10,
+        VideoSeekForward10,
+        VideoFrameBack,
+        VideoFrameForward,
+        VideoSpeedDown,
+        VideoSpeedUp,
+        VideoSeekStart,
+        VideoSeekEnd,
+        VideoToggleLoop,
+        VideoToggleChrome,
         VideoMute,
         VideoVolumeUp,
         VideoVolumeDown,
@@ -822,6 +832,9 @@ impl Gallery {
     }
 
     fn toggle_flat(&mut self, _: &ToggleFlat, _: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_video_path().is_some() {
+            return;
+        }
         self.prefs.flat_mode = !self.prefs.flat_mode;
         self.prefs.save();
         let folder = self.folder.clone();
@@ -1039,10 +1052,16 @@ impl Gallery {
     }
 
     fn filter_all(&mut self, _: &FilterAll, _: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_video_path().is_some() {
+            return;
+        }
         self.set_filter(Filter::All, cx);
     }
     fn filter_images(&mut self, _: &FilterImages, _: &mut Window, cx: &mut Context<Self>) {
-        if self.selected.is_some() && self.selected_video_path().is_none() && !self.viewer.peek {
+        if self.selected_video_path().is_some() {
+            return;
+        }
+        if self.selected.is_some() && !self.viewer.peek {
             self.viewer.exif = !self.viewer.exif;
             cx.notify();
             return;
@@ -1050,9 +1069,15 @@ impl Gallery {
         self.set_filter(Filter::Images, cx);
     }
     fn filter_videos(&mut self, _: &FilterVideos, _: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_video_path().is_some() {
+            return;
+        }
         self.set_filter(Filter::Videos, cx);
     }
     fn filter_favorites(&mut self, _: &FilterFavorites, _: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_video_path().is_some() {
+            return;
+        }
         self.set_filter(Filter::Favorites, cx);
     }
 

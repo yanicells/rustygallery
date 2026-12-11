@@ -92,7 +92,6 @@ impl SeekChase {
         self.ended
     }
 
-    #[allow(dead_code)]
     pub(super) fn clear_ended(&mut self) {
         self.ended = false;
     }

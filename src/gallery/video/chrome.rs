@@ -151,6 +151,16 @@ impl Gallery {
         .detach();
     }
 
+    /// `H`: hides or shows the chrome immediately (D10).
+    pub(super) fn toggle_chrome_now(&mut self, cx: &mut Context<Self>) {
+        if self.video.chrome.shown {
+            self.video.speed_menu_open = false;
+            self.hide_chrome(cx);
+        } else {
+            self.wake_chrome(cx);
+        }
+    }
+
     pub(super) fn hide_chrome(&mut self, cx: &mut Context<Self>) {
         let chrome = &mut self.video.chrome;
         chrome.shown = false;

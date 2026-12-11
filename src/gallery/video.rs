@@ -111,6 +111,9 @@ pub(super) struct VideoViewState {
     /// Transient centered OSD pill (speed, volume, seek, loop).
     osd: Option<String>,
     osd_gen: u64,
+    /// True after a frame step until play/seek/clip-change, showing tenths on the clock.
+    stepping_tenths: bool,
+    last_frame_step: Option<Instant>,
     resume: Option<Resume>,
     /// Separate playhead view so playhead ticks never re-render the gallery.
     playhead: Entity<Playhead>,
@@ -167,6 +170,8 @@ impl VideoViewState {
             loop_override: None,
             osd: None,
             osd_gen: 0,
+            stepping_tenths: false,
+            last_frame_step: None,
             resume: None,
             playhead,
             chrome: Chrome::default(),
@@ -312,6 +317,8 @@ impl Gallery {
         self.video.first_frame_wait = None;
         self.video.speed_menu_open = false;
         self.video.volume_dragging = false;
+        self.video.stepping_tenths = false;
+        self.video.last_frame_step = None;
     }
 
     /// Hiding retains the selection and position, but reopening native

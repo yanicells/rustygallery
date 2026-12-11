@@ -23,7 +23,6 @@ use objc2_foundation::NSURL;
 use super::{bounded_seek, PlaybackState, VideoSnapshot, Wake, RATE_RANGE};
 
 /// How long a frame step keeps the playhead polling for the landed position.
-#[allow(dead_code)]
 const STEP_SETTLE: Duration = Duration::from_millis(300);
 
 mod chase;
@@ -193,7 +192,6 @@ impl VideoPlayer {
     }
 
     /// Pauses and steps `frames` frames (negative steps back).
-    #[allow(dead_code)]
     pub(crate) fn step_frame(&mut self, frames: i32) {
         if !self.ready || frames == 0 {
             return;

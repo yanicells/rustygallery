@@ -1,15 +1,22 @@
 //! User commands on the inline player: play/pause, seeks, scrubbing, volume
 //! and mute, plus the keyboard actions that trigger them.
 
+use std::time::{Duration, Instant};
+
 use gpui::{Context, Window};
 
 use crate::gallery::{
-    Gallery, VideoMute, VideoSeekBack, VideoSeekForward, VideoTogglePlayback, VideoVolumeDown,
+    Gallery, VideoFrameBack, VideoFrameForward, VideoMute, VideoSeekBack, VideoSeekBack10,
+    VideoSeekEnd, VideoSeekForward, VideoSeekForward10, VideoSeekStart, VideoSpeedDown,
+    VideoSpeedUp, VideoToggleChrome, VideoToggleLoop, VideoTogglePlayback, VideoVolumeDown,
     VideoVolumeUp,
 };
 use crate::media::video::{step_speed_preset, PlaybackState, RATE_RANGE};
 
 use super::{speed_label, VideoClose};
+
+/// Coalesce rapid held frame-step key repeats.
+const FRAME_STEP_COALESCE: Duration = Duration::from_millis(30);
 
 impl Gallery {
     pub(in crate::gallery) fn toggle_video_playback(&mut self, cx: &mut Context<Self>) {
@@ -31,6 +38,7 @@ impl Gallery {
         if let Some(player) = self.video.player.as_mut() {
             player.toggle_playback();
         }
+        self.video.stepping_tenths = false;
         self.wake_chrome(cx);
         self.notify_playhead(cx);
         cx.notify();
@@ -42,6 +50,7 @@ impl Gallery {
         }
         if let Some(player) = self.video.player.as_mut() {
             player.seek(seconds);
+            self.video.stepping_tenths = false;
             self.notify_playhead(cx);
             cx.notify();
         }
@@ -55,6 +64,7 @@ impl Gallery {
         if let Some(player) = self.video.player.as_mut() {
             if let Some(duration) = player.snapshot().duration {
                 player.scrub(duration * fraction);
+                self.video.stepping_tenths = false;
                 self.notify_playhead(cx);
             }
         }
@@ -80,6 +90,28 @@ impl Gallery {
     pub(super) fn seek_video_by(&mut self, delta: f64, cx: &mut Context<Self>) {
         if let Some(player) = &self.video.player {
             self.seek_video(player.snapshot().position + delta, cx);
+        }
+    }
+
+    pub(super) fn step_video_frame(&mut self, frames: i32, cx: &mut Context<Self>) {
+        if self.player_shortcuts_blocked() || self.selected_video_path().is_none() {
+            return;
+        }
+        let now = Instant::now();
+        if self
+            .video
+            .last_frame_step
+            .is_some_and(|last| now.duration_since(last) < FRAME_STEP_COALESCE)
+        {
+            return;
+        }
+        self.video.last_frame_step = Some(now);
+        if let Some(player) = self.video.player.as_mut() {
+            player.step_frame(frames);
+            self.video.stepping_tenths = true;
+            self.wake_chrome(cx);
+            self.notify_playhead(cx);
+            cx.notify();
         }
     }
 
@@ -234,6 +266,108 @@ impl Gallery {
         cx: &mut Context<Self>,
     ) {
         self.seek_video_by(5.0, cx);
+    }
+
+    pub(in crate::gallery) fn video_seek_back_10(
+        &mut self,
+        _: &VideoSeekBack10,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.seek_video_by(-10.0, cx);
+        self.show_video_osd("−10s", cx);
+    }
+
+    pub(in crate::gallery) fn video_seek_forward_10(
+        &mut self,
+        _: &VideoSeekForward10,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.seek_video_by(10.0, cx);
+        self.show_video_osd("+10s", cx);
+    }
+
+    pub(in crate::gallery) fn video_frame_back(
+        &mut self,
+        _: &VideoFrameBack,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_video_frame(-1, cx);
+    }
+
+    pub(in crate::gallery) fn video_frame_forward(
+        &mut self,
+        _: &VideoFrameForward,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_video_frame(1, cx);
+    }
+
+    pub(in crate::gallery) fn video_speed_down(
+        &mut self,
+        _: &VideoSpeedDown,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_video_speed(-1, cx);
+    }
+
+    pub(in crate::gallery) fn video_speed_up(
+        &mut self,
+        _: &VideoSpeedUp,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_video_speed(1, cx);
+    }
+
+    pub(in crate::gallery) fn video_seek_start(
+        &mut self,
+        _: &VideoSeekStart,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.seek_video(0.0, cx);
+    }
+
+    pub(in crate::gallery) fn video_seek_end(
+        &mut self,
+        _: &VideoSeekEnd,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(duration) = self
+            .video
+            .player
+            .as_ref()
+            .and_then(|p| p.snapshot().duration)
+        {
+            self.seek_video(duration, cx);
+        }
+    }
+
+    pub(in crate::gallery) fn video_toggle_loop(
+        &mut self,
+        _: &VideoToggleLoop,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_video_loop(cx);
+    }
+
+    pub(in crate::gallery) fn video_toggle_chrome(
+        &mut self,
+        _: &VideoToggleChrome,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.player_shortcuts_blocked() || self.selected_video_path().is_none() {
+            return;
+        }
+        self.toggle_chrome_now(cx);
     }
 
     pub(in crate::gallery) fn video_mute(

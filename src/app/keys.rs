@@ -11,8 +11,10 @@ use crate::gallery::{
     OpenFolder, PageDown, PageUp, PasteSelection, Quit, RenameFocused, ResetZoom, RevealInFinder,
     RotateLeft, RotateRight, SelectAll, SidebarTab, ToggleFlat, ToggleFullscreen, ToggleSaved,
     ToggleSearch, ToggleSidebar, ToggleSlideshow, ToggleSortDir, ToggleStar, ToggleVideoPref, Undo,
-    VideoMute, VideoSeekBack, VideoSeekForward, VideoTogglePlayback, VideoVolumeDown,
-    VideoVolumeUp, ViewActual, ViewFill, ViewFit,
+    VideoFrameBack, VideoFrameForward, VideoMute, VideoSeekBack, VideoSeekBack10, VideoSeekEnd,
+    VideoSeekForward, VideoSeekForward10, VideoSeekStart, VideoSpeedDown, VideoSpeedUp,
+    VideoToggleChrome, VideoToggleLoop, VideoTogglePlayback, VideoVolumeDown, VideoVolumeUp,
+    ViewActual, ViewFill, ViewFit,
 };
 use crate::prefs::Prefs;
 
@@ -68,6 +70,19 @@ shift-left Video VideoSeekBack
 shift-right Video VideoSeekForward
 left Video VideoSeekBack
 right Video VideoSeekForward
+k Video VideoTogglePlayback
+j Video VideoSeekBack10
+l Video VideoSeekForward10
+, Video VideoFrameBack
+. Video VideoFrameForward
+< Video VideoSpeedDown
+> Video VideoSpeedUp
+home Video VideoSeekStart
+end Video VideoSeekEnd
+cmd-l Video VideoToggleLoop
+alt-cmd-l Video VideoToggleLoop
+h Video VideoToggleChrome
+f Video ToggleFullscreen
 m Video VideoMute
 ctrl-cmd-s * ToggleSidebar
 tab Browse SidebarTab
@@ -89,6 +104,18 @@ pagedown Browse PageDown
 const ADDED_DEFAULTS: &[(&str, &str, &str)] = &[
     ("shift-left", "Video", "VideoSeekBack"),
     ("shift-right", "Video", "VideoSeekForward"),
+    ("k", "Video", "VideoTogglePlayback"),
+    ("j", "Video", "VideoSeekBack10"),
+    ("l", "Video", "VideoSeekForward10"),
+    (",", "Video", "VideoFrameBack"),
+    (".", "Video", "VideoFrameForward"),
+    ("<", "Video", "VideoSpeedDown"),
+    (">", "Video", "VideoSpeedUp"),
+    ("home", "Video", "VideoSeekStart"),
+    ("end", "Video", "VideoSeekEnd"),
+    ("cmd-l", "Video", "VideoToggleLoop"),
+    ("alt-cmd-l", "Video", "VideoToggleLoop"),
+    ("h", "Video", "VideoToggleChrome"),
     ("m", "Video", "VideoMute"),
     ("ctrl-cmd-s", "*", "ToggleSidebar"),
     ("tab", "Browse", "SidebarTab"),
@@ -111,6 +138,7 @@ const ADDED_DEFAULTS: &[(&str, &str, &str)] = &[
 const ADDED_OVERRIDES: &[(&str, &str, &str)] = &[
     ("left", "Video", "VideoSeekBack"),
     ("right", "Video", "VideoSeekForward"),
+    ("f", "Video", "ToggleFullscreen"),
 ];
 
 pub fn path() -> std::path::PathBuf {
@@ -252,6 +280,16 @@ fn binding(keys: &str, context: Option<&str>, action: &str) -> Option<KeyBinding
         "VideoTogglePlayback" => Box::new(VideoTogglePlayback),
         "VideoSeekBack" => Box::new(VideoSeekBack),
         "VideoSeekForward" => Box::new(VideoSeekForward),
+        "VideoSeekBack10" => Box::new(VideoSeekBack10),
+        "VideoSeekForward10" => Box::new(VideoSeekForward10),
+        "VideoFrameBack" => Box::new(VideoFrameBack),
+        "VideoFrameForward" => Box::new(VideoFrameForward),
+        "VideoSpeedDown" => Box::new(VideoSpeedDown),
+        "VideoSpeedUp" => Box::new(VideoSpeedUp),
+        "VideoSeekStart" => Box::new(VideoSeekStart),
+        "VideoSeekEnd" => Box::new(VideoSeekEnd),
+        "VideoToggleLoop" => Box::new(VideoToggleLoop),
+        "VideoToggleChrome" => Box::new(VideoToggleChrome),
         "VideoMute" => Box::new(VideoMute),
         "VideoVolumeUp" => Box::new(VideoVolumeUp),
         "VideoVolumeDown" => Box::new(VideoVolumeDown),
@@ -383,5 +421,41 @@ mod tests {
 
         let custom = with_added_defaults(parse("left Video VideoMute\n").unwrap());
         assert_eq!(actions_for(&custom, "left"), ["gallery::VideoMute"]);
+    }
+
+    #[test]
+    fn video_keymap_binds_spec_keys_and_never_seeks_on_digits() {
+        let bindings = parse(DEFAULT_KEYS).unwrap();
+        assert_eq!(actions_for(&bindings, "j"), ["gallery::VideoSeekBack10"]);
+        assert_eq!(
+            actions_for(&bindings, "k"),
+            ["gallery::VideoTogglePlayback"]
+        );
+        assert_eq!(actions_for(&bindings, "l"), ["gallery::VideoSeekForward10"]);
+        assert_eq!(actions_for(&bindings, ","), ["gallery::VideoFrameBack"]);
+        assert_eq!(actions_for(&bindings, "."), ["gallery::VideoFrameForward"]);
+        assert_eq!(actions_for(&bindings, "<"), ["gallery::VideoSpeedDown"]);
+        assert_eq!(actions_for(&bindings, ">"), ["gallery::VideoSpeedUp"]);
+        assert_eq!(
+            actions_for(&bindings, "cmd-l"),
+            ["gallery::VideoToggleLoop"]
+        );
+        assert_eq!(
+            actions_for(&bindings, "alt-cmd-l"),
+            ["gallery::VideoToggleLoop"]
+        );
+        assert_eq!(actions_for(&bindings, "h"), ["gallery::VideoToggleChrome"]);
+        assert!(actions_for(&bindings, "home").contains(&"gallery::VideoSeekStart"));
+        assert!(actions_for(&bindings, "end").contains(&"gallery::VideoSeekEnd"));
+        assert!(actions_for(&bindings, "f").contains(&"gallery::ToggleFullscreen"));
+
+        for digit in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] {
+            for action in actions_for(&bindings, digit) {
+                assert!(
+                    !action.contains("VideoSeek"),
+                    "digit {digit} must never seek, got {action}"
+                );
+            }
+        }
     }
 }
