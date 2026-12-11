@@ -3,6 +3,7 @@ mod ignore;
 mod preview;
 mod scan;
 mod thumbs;
+mod tree;
 mod types;
 pub(crate) mod video;
 
@@ -16,5 +17,6 @@ pub use preview::{is_animated, preview_jpeg};
 pub(crate) use scan::stamp_entries;
 pub use scan::{listing_stamp, scan_browse, scan_folder_recursive};
 pub use thumbs::{first_frame_image, load_or_make_thumb};
+pub(crate) use tree::{list_subfolders, own_counts, recount, walk_counts, FolderCount};
 pub(crate) use types::{is_media_path, MediaItem};
 pub use types::{Entry, MediaKind};

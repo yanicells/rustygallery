@@ -36,6 +36,19 @@ impl UndoItem {
             Self::Trash { path } => path,
         }
     }
+
+    /// The folders whose contents this step changed: where the item is now
+    /// and, for a move, where it was. Folders outside a library are ignored.
+    fn touched_folders(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        let paths: [Option<&Path>; 2] = match self {
+            Self::PutBack { from, to } => [Some(from), Some(to)],
+            Self::Trash { path } => [Some(path), None],
+        };
+        paths
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.parent().map(Path::to_path_buf))
+    }
 }
 
 pub(super) struct Toast {
@@ -206,8 +219,17 @@ impl Gallery {
         let focus = focus
             .or_else(|| done.last().map(|item| item.current().to_path_buf()))
             .unwrap_or_else(|| folder.clone());
+        self.queue_recounts(&done);
         self.show_toast(message, Some(done), cx);
         self.reload_listing(folder, focus, reopen, cx);
+    }
+
+    /// Recount every folder a job touched, the destination of a move or copy
+    /// included, once the reload lands.
+    fn queue_recounts(&mut self, items: &[UndoItem]) {
+        for dir in items.iter().flat_map(UndoItem::touched_folders) {
+            self.browse.counts.queue(dir);
+        }
     }
 
     fn run_one(
@@ -689,6 +711,7 @@ impl Gallery {
         };
         self.stop_slideshow();
         self.dispose_video();
+        self.queue_recounts(&items);
         let mut last = None;
         for item in items.into_iter().rev() {
             let result = match item {

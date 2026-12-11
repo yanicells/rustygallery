@@ -19,6 +19,9 @@ pub struct Prefs {
     pub theme: String,
     pub video_inline: bool,
     pub favorites: Vec<PathBuf>,
+    /// Sidebar width in points; `None` is the 216 pt default.
+    pub sidebar_width: Option<f32>,
+    pub sidebar_hidden: bool,
 }
 
 impl Default for Prefs {
@@ -36,6 +39,8 @@ impl Default for Prefs {
             theme: "dark".into(),
             video_inline: true,
             favorites: Vec::new(),
+            sidebar_width: None,
+            sidebar_hidden: false,
         }
     }
 }
@@ -99,6 +104,11 @@ impl Prefs {
                             prefs.video_inline = false;
                         } else if line == "video_inline=1" {
                             prefs.video_inline = true;
+                        } else if let Some(value) = line.strip_prefix("sidebar_width=") {
+                            prefs.sidebar_width =
+                                value.parse().ok().filter(|w: &f32| w.is_finite());
+                        } else if line == "sidebar_hidden=1" {
+                            prefs.sidebar_hidden = true;
                         }
                     }
                 },
@@ -171,6 +181,12 @@ impl Prefs {
         } else {
             "video_inline=0\n"
         });
+        if let Some(width) = self.sidebar_width {
+            out.push_str(&format!("sidebar_width={width}\n"));
+        }
+        if self.sidebar_hidden {
+            out.push_str("sidebar_hidden=1\n");
+        }
         if let Some((x, y, w, h)) = self.window {
             out.push_str("\n[window]\n");
             out.push_str(&format!("x={x}\ny={y}\nw={w}\nh={h}\n"));
@@ -288,6 +304,19 @@ mod tests {
         assert_eq!(restored.saved, prefs.saved);
         assert_eq!(restored.favorites, prefs.favorites);
         assert_eq!(restored.theme, "light");
+    }
+
+    #[test]
+    fn sidebar_round_trip() {
+        let prefs = Prefs {
+            sidebar_width: Some(260.0),
+            sidebar_hidden: true,
+            ..Prefs::default()
+        };
+        let restored = Prefs::parse(&prefs.serialize());
+        assert_eq!(restored.sidebar_width, Some(260.0));
+        assert!(restored.sidebar_hidden);
+        assert_eq!(Prefs::parse("").sidebar_width, None);
     }
 
     #[test]

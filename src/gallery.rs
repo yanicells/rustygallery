@@ -14,10 +14,10 @@ use crate::media::{
     create_folder, scan_browse, scan_folder_recursive, stamp_entries, Entry, MediaKind,
 };
 use crate::prefs::Prefs;
-use crate::ui::SIDEBAR_W;
 
 mod about;
 mod assets;
+mod browse;
 mod collision;
 mod context;
 mod density;
@@ -31,6 +31,7 @@ mod name;
 mod ops;
 mod preview;
 mod search;
+mod sidebar;
 mod sort;
 mod toast;
 mod toolbar;
@@ -39,14 +40,16 @@ mod view;
 mod viewer;
 mod watch;
 
+use browse::BrowseState;
 use density::Density;
 use loading::ThumbRequests;
 use ops::{Clip, CollisionAsk, Toast};
+use sidebar::SidebarState;
 use sort::SortKey;
 use video::{VideoClose, VideoViewState};
 use viewer::ViewerState;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Filter {
     All,
     Images,
@@ -114,6 +117,8 @@ actions!(
         VideoVolumeUp,
         VideoVolumeDown,
         About,
+        ToggleSidebar,
+        SidebarTab,
     ]
 );
 
@@ -199,6 +204,8 @@ pub struct Gallery {
     watch_stamp: Option<u64>,
     drop_hint: Option<DropHint>,
     about_open: bool,
+    browse: BrowseState,
+    sidebar: SidebarState,
     _bounds: Option<Subscription>,
     _appearance: Option<Subscription>,
     _release: Option<Subscription>,
@@ -222,6 +229,7 @@ impl Gallery {
         let density = Density::from_pref(&prefs.density);
         let sort = SortKey::from_pref(&prefs.sort);
         let sort_desc = prefs.sort_desc;
+        let sidebar = SidebarState::new(prefs.sidebar_width, prefs.sidebar_hidden);
         let mut gallery = Self {
             root: folder.clone(),
             folder: folder.clone(),
@@ -270,6 +278,8 @@ impl Gallery {
             watch_stamp: None,
             drop_hint: None,
             about_open: false,
+            browse: BrowseState::default(),
+            sidebar,
             _bounds: None,
             _appearance: None,
             _release: None,
@@ -313,7 +323,7 @@ impl Gallery {
         if std::env::args().nth(1).is_some() {
             gallery.prefs.mark_opened();
         }
-        gallery.open_library(folder, true, cx);
+        gallery.launch(cx);
         gallery.start_watch(cx);
         gallery
     }
@@ -327,16 +337,6 @@ impl Gallery {
         if self.prefs.set_window(x, y, w, h) {
             self.prefs.save();
         }
-    }
-
-    fn open_library(&mut self, folder: PathBuf, set_root: bool, cx: &mut Context<Self>) {
-        self.dispose_video();
-        self.stop_slideshow();
-        if set_root {
-            self.root = folder.clone();
-        }
-        self.prefs.touch_recent(&folder);
-        self.begin_load(folder, cx);
     }
 
     fn begin_load(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
@@ -361,6 +361,12 @@ impl Gallery {
         } else {
             ReloadOpen::FocusOnly
         };
+        self.browse.counts.queue(folder.clone());
+        if folder == self.folder {
+            self.browse
+                .counts
+                .note_before_reload(&folder, &self.entries);
+        }
         self.load_folder(folder, cx);
     }
 
@@ -404,6 +410,8 @@ impl Gallery {
                 }
                 this.entries = entries;
                 this.apply_sort();
+                this.sync_tree_children();
+                this.after_listing(cx);
                 this.watch_stamp = Some(stamp_entries(&this.entries));
                 this.loading = false;
                 let restore = this.reload_focus.take();
@@ -447,7 +455,7 @@ impl Gallery {
 
     fn content_width(&self, window: &Window) -> f32 {
         let width: f32 = window.viewport_size().width.into();
-        (width - SIDEBAR_W).max(200.0)
+        (width - self.sidebar_width(window)).max(200.0)
     }
 
     fn layout(&self, window: &Window) -> (usize, f32) {
@@ -491,7 +499,7 @@ impl Gallery {
             Entry::Folder(folder) => {
                 self.selected = None;
                 self.stop_slideshow();
-                self.begin_load(folder.path, cx);
+                self.navigate(folder.path, None, cx);
             }
             Entry::Media(item) => match item.kind {
                 MediaKind::Image => {
@@ -541,6 +549,10 @@ impl Gallery {
             self.cancel_collision(cx);
             return;
         }
+        if self.browse.menu.is_some() {
+            self.close_browse_menu(cx);
+            return;
+        }
         if matches!(self.clip, Some(Clip::Cut(_))) {
             self.clip = None;
             cx.notify();
@@ -551,19 +563,22 @@ impl Gallery {
             cx.notify();
             return;
         }
-        if self.selected.is_some() {
-            self.dismiss_viewer(cx);
-        }
+        self.close_stage(cx);
     }
 
-    /// Closes the viewer back to the grid (Esc or a Close button). The next
-    /// open of any video starts from the top.
-    fn dismiss_viewer(&mut self, cx: &mut Context<Self>) {
+    /// Leave the Stage for Browse, landing on the tile it showed (its
+    /// position is kept). The next open of any video starts from the top.
+    /// False if the Stage wasn't open.
+    fn close_stage(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.selected.is_none() {
+            return false;
+        }
         self.close_video(VideoClose::Leave);
         self.reset_viewer(cx);
         self.selected = None;
         self.stop_slideshow();
         cx.notify();
+        true
     }
 
     fn open_focused(&mut self, _: &OpenFocused, _: &mut Window, cx: &mut Context<Self>) {
@@ -757,7 +772,7 @@ impl Gallery {
             };
             this.update(cx, |this, cx| {
                 this.prefs.mark_opened();
-                this.open_library(folder, true, cx);
+                this.switch_library(folder, cx);
             })
             .ok();
         })
@@ -1028,17 +1043,15 @@ impl Gallery {
         self.dispose_video();
         self.stop_slideshow();
         if path.is_dir() {
-            self.open_library(path, true, cx);
+            self.switch_library(path, cx);
             return;
         }
         let Some(parent) = path.parent().map(|p| p.to_path_buf()) else {
             return;
         };
-        self.root = parent.clone();
-        self.prefs.touch_recent(&parent);
+        self.switch_library(parent, cx);
         self.reload_focus = Some(path);
         self.reload_open = ReloadOpen::Explicit;
-        self.load_folder(parent, cx);
     }
 
     pub(super) fn play_in_system(&mut self, _: &mut Window, cx: &mut Context<Self>) {

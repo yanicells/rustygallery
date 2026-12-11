@@ -31,6 +31,16 @@ pub(crate) fn is_hidden() -> bool {
     false
 }
 
+/// Whether Full Keyboard Access is on; then `Tab` moves focus and never
+/// toggles the sidebar (D3). Read at each press so turning it on applies live.
+pub(crate) fn full_keyboard_access() -> bool {
+    #[cfg(target_os = "macos")]
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        return objc2_app_kit::NSApplication::sharedApplication(mtm).isFullKeyboardAccessEnabled();
+    }
+    false
+}
+
 pub fn resolve_folder() -> PathBuf {
     if let Some(arg) = std::env::args().nth(1) {
         let path = PathBuf::from(arg);

@@ -1,57 +1,49 @@
-use gpui::{div, prelude::*, px, rgb, Context, ExternalPaths, MouseButton, SharedString, Window};
+use gpui::{
+    anchored, deferred, div, point, prelude::*, px, rgb, rgba, AnyElement, Context, Corner,
+    ExternalPaths, MouseButton, Window,
+};
+
+use crate::ui::{btn, Theme};
 
 use crate::media::Entry;
-use crate::ui::{btn, sidebar_row, Theme, SIDEBAR_W};
 
-use super::{CycleTheme, DropHint, Gallery, ToggleVideoPref, PAD};
+use super::browse::BrowseMenu;
+use super::{DropHint, Gallery};
 
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Theme::set_current(Theme::resolve(&self.prefs.theme, window.appearance()));
-        window.set_window_title(&format!("gallery — {}", self.folder.display()));
+        window.set_window_title(&format!("rusty — {}", self.folder.display()));
+        self.settle_sidebar(window);
 
-        let count = self.entries.len();
         let selected = self.selected;
-        let loading = self.loading;
-        let first_run = !self.prefs.seen_open;
-
         let visible = self.visible_indices();
-        if loading || visible.is_empty() {
+        if self.loading || visible.is_empty() {
             self.queue_thumbs(std::iter::empty(), window, cx);
         }
-        let visible_count = visible.len();
         let folders = visible
             .iter()
             .filter(|&&index| matches!(self.entries[index], Entry::Folder(_)))
             .count();
-        let media = visible_count.saturating_sub(folders);
-        let status_left = self.status_left(folders, media);
+        let status_left = self.status_left(folders, visible.len().saturating_sub(folders));
         let status_path = self.status_path();
         let search_open = self.search_open;
-
-        let recents = self.prefs.recents.clone();
-        let saved_list = self.prefs.saved.clone();
-        let current_root = self.root.clone();
-        let theme_label = match self.prefs.theme.as_str() {
-            "light" => "Light",
-            "system" => "System",
-            _ => "Dark",
-        };
-        let video_label = if self.prefs.video_inline {
-            "Video: in app"
-        } else {
-            "Video: system player"
-        };
+        let sidebar_shown = self.sidebar_shown(window);
         let t = Theme::current();
         let video_stage = self.video_stage_up();
 
-        let root = div()
-            .id("gallery")
-            .key_context(if self.selected_video_path().is_some() && !self.player_shortcuts_blocked() {
+        let key_context =
+            if self.selected_video_path().is_some() && !self.player_shortcuts_blocked() {
                 "Gallery Video"
+            } else if selected.is_none() {
+                "Gallery Browse"
             } else {
                 "Gallery"
-            })
+            };
+
+        let root = div()
+            .id("gallery")
+            .key_context(key_context)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::close_viewer))
             .on_action(cx.listener(Self::next_item))
@@ -105,11 +97,13 @@ impl Render for Gallery {
             .on_action(cx.listener(Self::video_mute))
             .on_action(cx.listener(Self::video_volume_up))
             .on_action(cx.listener(Self::video_volume_down))
+            .on_action(cx.listener(Self::toggle_sidebar))
+            .on_action(cx.listener(Self::tab_sidebar))
             .size_full()
             .flex()
             .flex_row()
             .when(!video_stage, |s| s.bg(rgb(t.bg)))
-            .text_color(rgb(t.text))
+            .text_color(rgba(t.tx))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.drop_external(None, paths, window, cx);
             }))
@@ -119,164 +113,19 @@ impl Render for Gallery {
                     this.hint_external(&paths, cx);
                 },
             ))
+            .on_mouse_move(cx.listener(|this, e, _, cx| this.resize_sidebar(e, cx)))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.clear_drop_hint(cx)),
+                cx.listener(|this, _, _, cx| {
+                    this.end_sidebar_resize(cx);
+                    this.clear_drop_hint(cx);
+                }),
             )
-            // Sidebar
-            .children((!video_stage).then(|| {
-                div()
-                    .id("sidebar")
-                    .w(px(SIDEBAR_W))
-                    .h_full()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .px_3()
-                    .py_3()
-                    .border_r_1()
-                    .border_color(rgb(t.border))
-                    .bg(rgb(t.surface))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_shrink_0()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_lg()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("gallery"),
-                            )
-                            .child(btn(
-                                "open-sidebar",
-                                "Open Folder",
-                                false,
-                                true,
-                                cx,
-                                |this, _, _, cx| this.pick_folder(cx),
-                            ))
-                            .when(first_run, |s| {
-                                s.child(
-                                    div()
-                                        .px_1()
-                                        .text_xs()
-                                        .text_color(rgb(t.text_faint))
-                                        .child("or ⌘O"),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .id("sidebar-folders")
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.sidebar_scroll)
-                            .gap_3()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_shrink_0()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .px_2()
-                                            .text_xs()
-                                            .text_color(rgb(t.text_faint))
-                                            .child("Saved"),
-                                    )
-                                    .when(saved_list.is_empty(), |s| {
-                                        s.child(
-                                            div()
-                                                .px_2()
-                                                .text_xs()
-                                                .text_color(rgb(t.text_hint))
-                                                .child("Use Save to pin a folder"),
-                                        )
-                                    })
-                                    .children(saved_list.into_iter().enumerate().map(|(i, path)| {
-                                        let label: SharedString = path
-                                            .file_name()
-                                            .and_then(|n| n.to_str())
-                                            .unwrap_or("folder")
-                                            .to_string()
-                                            .into();
-                                        let active = path == current_root;
-                                        sidebar_row(
-                                            ("saved", i),
-                                            label,
-                                            active,
-                                            cx,
-                                            move |this, _, _, cx| {
-                                                this.open_library(path.clone(), true, cx);
-                                            },
-                                        )
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_shrink_0()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .px_2()
-                                            .text_xs()
-                                            .text_color(rgb(t.text_faint))
-                                            .child("Recent"),
-                                    )
-                                    .children(recents.into_iter().enumerate().map(|(i, path)| {
-                                        let label: SharedString = path
-                                            .file_name()
-                                            .and_then(|n| n.to_str())
-                                            .unwrap_or("folder")
-                                            .to_string()
-                                            .into();
-                                        let active = path == current_root;
-                                        sidebar_row(
-                                            ("recent", i),
-                                            label,
-                                            active,
-                                            cx,
-                                            move |this, _, _, cx| {
-                                                this.open_library(path.clone(), true, cx);
-                                            },
-                                        )
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_shrink_0()
-                            .gap_1()
-                            .child(sidebar_row(
-                                "theme",
-                                format!("Theme: {theme_label}").into(),
-                                false,
-                                cx,
-                                |this, _, window, cx| this.cycle_theme(&CycleTheme, window, cx),
-                            ))
-                            .child(sidebar_row(
-                                "video-pref",
-                                video_label.into(),
-                                false,
-                                cx,
-                                |this, _, window, cx| {
-                                    this.toggle_video_pref(&ToggleVideoPref, window, cx);
-                                },
-                            )),
-                    )
-            }))
-            // Main
+            // The native video layer sits under GPUI, so the Stage hides
+            // Browse instead of painting over it.
+            .when(sidebar_shown && !video_stage, |s| {
+                s.child(self.render_sidebar(window, cx))
+            })
             .children((!video_stage).then(|| {
                 div()
                     .flex_1()
@@ -285,94 +134,7 @@ impl Render for Gallery {
                     .flex_col()
                     .min_w_0()
                     .child(self.render_toolbar(cx))
-                    .child(
-                        div()
-                            .id("grid")
-                            .flex_1()
-                            .w_full()
-                            .relative()
-                            .overflow_hidden()
-                            .min_h_0()
-                            .p(px(PAD))
-                            .when_some(self.drop_hint, |s, hint| {
-                                let t = Theme::current();
-                                let text = match hint {
-                                    DropHint::OpenLibrary => "Drop to open this folder",
-                                    DropHint::ImportHere => "Drop to add to this folder",
-                                };
-                                s.child(
-                                    div()
-                                        .id("drop-hint")
-                                        .absolute()
-                                        .top_3()
-                                        .left_0()
-                                        .right_0()
-                                        .mx_auto()
-                                        .w(px(280.))
-                                        .py_2()
-                                        .rounded_md()
-                                        .bg(rgb(t.surface))
-                                        .border_1()
-                                        .border_color(rgb(t.accent))
-                                        .text_color(rgb(t.accent_soft))
-                                        .text_xs()
-                                        .flex()
-                                        .justify_center()
-                                        .child(text),
-                                )
-                            })
-                            .when(loading, |s| {
-                                s.flex().items_center().justify_center().child(
-                                    div().text_color(rgb(t.text_dim)).child("Loading folder…"),
-                                )
-                            })
-                            .when(!loading && count == 0, |s| {
-                                s.flex().items_center().justify_center().child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .items_center()
-                                        .gap_3()
-                                        .child(
-                                            div()
-                                                .text_lg()
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(rgb(t.text))
-                                                .child("Open a folder to start"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .text_color(rgb(t.text_dim))
-                                                .child("Photos and videos in that folder show up here."),
-                                        )
-                                        .child(btn(
-                                            "open-empty",
-                                            "Open Folder",
-                                            false,
-                                            true,
-                                            cx,
-                                            |this, _, _, cx| this.pick_folder(cx),
-                                        ))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(rgb(t.text_faint))
-                                                .child("Folders you open appear under Recent. Use Save to pin one."),
-                                        ),
-                                )
-                            })
-                            .when(!loading && count > 0 && visible_count == 0, |s| {
-                                s.flex().items_center().justify_center().child(
-                                    div()
-                                        .text_color(rgb(t.text_dim))
-                                        .child("Nothing matches this filter."),
-                                )
-                            })
-                            .when(!loading && visible_count > 0, |s| {
-                                s.child(self.render_grid(visible, window, cx))
-                            }),
-                    )
+                    .child(self.render_grid_area(visible, window, cx))
                     .child(
                         div()
                             .flex()
@@ -404,6 +166,7 @@ impl Render for Gallery {
                     )
             }));
 
+        let menu = self.browse.menu.clone();
         root.when_some(selected, |s, index| {
             s.child(self.render_lightbox(index, window, cx))
         })
@@ -415,7 +178,155 @@ impl Render for Gallery {
         .when(self.context.is_some(), |s| {
             s.child(self.render_context(window, cx))
         })
+        .when_some(menu, |s, menu| {
+            s.child(self.render_browse_menu(menu, window, cx))
+        })
         .when(self.toast.is_some(), |s| s.child(self.render_toast(cx)))
         .when(self.about_open, |s| s.child(self.render_about(cx)))
+    }
+}
+
+impl Gallery {
+    fn render_grid_area(
+        &mut self,
+        visible: Vec<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = Theme::current();
+        let loading = self.loading;
+        let count = self.entries.len();
+        let visible_count = visible.len();
+        div()
+            .id("grid")
+            .flex_1()
+            .w_full()
+            .relative()
+            .overflow_hidden()
+            .min_h_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close_browse_menu(cx)),
+            )
+            .when_some(self.drop_hint, |s, hint| {
+                let text = match hint {
+                    DropHint::OpenLibrary => "Drop to open this folder",
+                    DropHint::ImportHere => "Drop to add to this folder",
+                };
+                s.child(
+                    div()
+                        .id("drop-hint")
+                        .absolute()
+                        .top_3()
+                        .left_0()
+                        .right_0()
+                        .mx_auto()
+                        .w(px(280.))
+                        .py_2()
+                        .rounded_md()
+                        .bg(rgba(t.sheet))
+                        .border_1()
+                        .border_color(rgba(t.sel))
+                        .text_color(rgba(t.tx))
+                        .text_xs()
+                        .flex()
+                        .justify_center()
+                        .child(text),
+                )
+            })
+            .when(loading, |s| {
+                s.flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().text_color(rgba(t.tx3)).child("Loading folder…"))
+            })
+            .when(!loading && count == 0, |s| {
+                s.flex().items_center().justify_center().child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child("Open a folder to start"),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgba(t.tx2))
+                                .child("Photos and videos in that folder show up here."),
+                        )
+                        .child(btn(
+                            "open-empty",
+                            "Open Folder",
+                            false,
+                            true,
+                            cx,
+                            |this, _, _, cx| this.pick_folder(cx),
+                        )),
+                )
+            })
+            .when(!loading && count > 0 && visible_count == 0, |s| {
+                s.flex().items_center().justify_center().child(
+                    div()
+                        .text_color(rgba(t.tx2))
+                        .child("Nothing matches this filter."),
+                )
+            })
+            .when(!loading && visible_count > 0, |s| {
+                s.child(self.render_grid(visible, window, cx))
+            })
+            .into_any_element()
+    }
+
+    /// The open Browse menu over a click-catcher that closes it.
+    fn render_browse_menu(
+        &self,
+        menu: BrowseMenu,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let height: f32 = window.viewport_size().height.into();
+        let (panel, at, corner) = match menu {
+            BrowseMenu::Libraries => (
+                self.render_library_menu(window, cx),
+                point(px(14.), px(84.)),
+                Corner::TopLeft,
+            ),
+            BrowseMenu::Settings => (
+                self.render_settings_menu(cx),
+                point(px(8.), px(height - 48.)),
+                Corner::BottomLeft,
+            ),
+        };
+        div()
+            .id("browse-menu-layer")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close_browse_menu(cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, _, cx| this.close_browse_menu(cx)),
+            )
+            .child(deferred(
+                anchored()
+                    .position(at)
+                    .anchor(corner)
+                    .snap_to_window()
+                    .child(
+                        div()
+                            .occlude()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(panel),
+                    ),
+            ))
+            .into_any_element()
     }
 }

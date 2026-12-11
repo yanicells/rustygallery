@@ -103,7 +103,7 @@ impl Gallery {
         }
 
         if media.is_empty() && dirs.len() == 1 {
-            self.open_library(dirs[0].clone(), true, cx);
+            self.switch_library(dirs[0].clone(), cx);
             return;
         }
 

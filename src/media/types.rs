@@ -12,6 +12,21 @@ pub(crate) const RAW_EXTS: &[&str] = &[
     "cr2", "cr3", "nef", "arw", "dng", "raf", "orf", "rw2", "raw",
 ];
 pub(crate) const JXL_EXTS: &[&str] = &["jxl"];
+/// Folder extensions that are packages: one opaque tile, never scanned (D34).
+/// Media libraries and apps only; words a folder name might end in (`.key`,
+/// `.pages`, `.bundle`) are left out so "Kyoto.key" stays a folder.
+pub(crate) const PACKAGE_EXTS: &[&str] = &[
+    "photoslibrary",
+    "migratedphotolibrary",
+    "photolibrary",
+    "aplibrary",
+    "fcpbundle",
+    "imovielibrary",
+    "tvlibrary",
+    "musiclibrary",
+    "logicx",
+    "app",
+];
 
 pub(crate) fn ext_is(path: &Path, exts: &[&str]) -> bool {
     path.extension()
@@ -91,6 +106,11 @@ pub(super) fn is_hidden(path: &Path) -> bool {
         .and_then(|n| n.to_str())
         .map(|s| s.starts_with('.'))
         .unwrap_or(false)
+}
+
+/// A directory macOS treats as one document, such as a Photos library.
+pub(crate) fn is_package(path: &Path) -> bool {
+    ext_is(path, PACKAGE_EXTS)
 }
 
 pub(crate) fn is_media_path(path: &Path) -> bool {
