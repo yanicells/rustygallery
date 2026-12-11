@@ -131,8 +131,11 @@ impl Gallery {
                     .when(open, |s| {
                         s.bg(rgba(t.sel)).border_color(gpui::transparent_black())
                     })
-                    .when(!open, |s| s.bg(rgba(t.hover)).border_color(rgba(t.line)))
-                    .tooltip(text_tooltip("Switch Library"))
+                    .when(!open, |s| {
+                        s.bg(rgba(t.hover))
+                            .border_color(rgba(t.line))
+                            .tooltip(text_tooltip("Switch Library"))
+                    })
                     .child(icon(
                         Icon::ChevronDown,
                         11.,
@@ -266,6 +269,7 @@ impl Gallery {
                     })),
             );
         }
+        let can_clear = self.prefs.recents.len() > 1;
         menu.child(menu_separator())
             .child(
                 menu_item("library-open")
@@ -287,7 +291,7 @@ impl Gallery {
                         this.pick_folder(cx);
                     })),
             )
-            .child(
+            .child(if can_clear {
                 menu_item("library-clear")
                     .child("Clear Recents")
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -296,8 +300,23 @@ impl Gallery {
                         this.prefs.recents.retain(|p| *p == root);
                         this.prefs.save();
                         cx.notify();
-                    })),
-            )
+                    }))
+                    .into_any_element()
+            } else {
+                div()
+                    .id("library-clear")
+                    .h(px(30.))
+                    .flex()
+                    .items_center()
+                    .px(px(10.))
+                    .rounded(px(6.))
+                    .whitespace_nowrap()
+                    .cursor_default()
+                    .opacity(0.4)
+                    .text_color(rgba(t.tx))
+                    .child("Clear Recents")
+                    .into_any_element()
+            })
             .into_any_element()
     }
 

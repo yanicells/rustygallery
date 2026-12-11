@@ -21,6 +21,7 @@ fn starting_places() -> Vec<(&'static str, Icon, PathBuf)> {
     ]
     .into_iter()
     .map(|(name, glyph)| (name, glyph, home.join(name)))
+    .filter(|(_, _, path)| path.is_dir())
     .collect()
 }
 

@@ -135,6 +135,9 @@ impl Gallery {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rows = self.tree_rows();
+        if rows.is_empty() {
+            return div().into_any_element();
+        }
         let lit = self.lit_row();
         let mut list = div().flex().flex_col().child(section_header("Folders"));
         for (i, (path, depth)) in rows.into_iter().enumerate() {
