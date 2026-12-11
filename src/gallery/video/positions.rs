@@ -104,7 +104,6 @@ impl PositionStore {
     }
 
     /// Partly-watched fraction for a grid tile's resume bar (D26).
-    #[allow(dead_code)]
     pub(crate) fn resume_fraction(&self, path: &Path, known_duration: Option<f64>) -> Option<f32> {
         let (pos, dur) = if let Some(&(pos, dur)) = self.session.get(path) {
             (pos, dur.or(known_duration)?)

@@ -757,13 +757,17 @@ impl Gallery {
         let next = self.next_media_non_wrapping(index);
         let next_card = if let Some(next_idx) = next {
             let next_pos = self.stage_position(next_idx).to_uppercase();
-            let (name, is_video, thumb) = match self.entries.get(next_idx) {
+            let (name, is_video, thumb, next_dur) = match self.entries.get(next_idx) {
                 Some(Entry::Media(item)) => (
                     item.name.clone(),
                     item.kind == MediaKind::Video,
                     self.thumbs.get(&item.path).cloned(),
+                    self.video_durations
+                        .get(&item.path)
+                        .copied()
+                        .and_then(time::duration_label),
                 ),
-                _ => (SharedString::from("Next"), false, None),
+                _ => (SharedString::from("Next"), false, None, None),
             };
             div()
                 .id("video-ended-next")
@@ -806,6 +810,23 @@ impl Gallery {
                                     .items_center()
                                     .justify_center()
                                     .child(icon(Icon::Play, 18.0, white(0.95))),
+                            )
+                        })
+                        .when_some(next_dur, |s, dur| {
+                            s.child(
+                                div()
+                                    .absolute()
+                                    .right(px(4.0))
+                                    .bottom(px(4.0))
+                                    .px(px(4.0))
+                                    .py(px(1.5))
+                                    .rounded(px(3.5))
+                                    .bg(rgba(0x000000b8))
+                                    .text_size(px(9.5))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(white(0.96))
+                                    .map(with_tabular)
+                                    .child(dur),
                             )
                         }),
                 )

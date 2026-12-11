@@ -550,7 +550,6 @@ impl Drop for VideoPlayer {
 }
 
 /// Reads a video's duration in seconds off the main thread.
-#[allow(dead_code)]
 pub(crate) fn probe_video_duration(path: &Path) -> Option<f64> {
     autoreleasepool(|_| {
         let url = file_url(path).ok()?;

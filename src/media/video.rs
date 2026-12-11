@@ -8,10 +8,7 @@ mod macos;
 mod preview;
 
 #[cfg(target_os = "macos")]
-#[allow(unused_imports)]
-pub(crate) use macos::probe_video_duration;
-#[cfg(target_os = "macos")]
-pub(crate) use macos::{LayerHost, VideoPlayer};
+pub(crate) use macos::{probe_video_duration, LayerHost, VideoPlayer};
 #[cfg(target_os = "macos")]
 pub(crate) use preview::PreviewStrip;
 

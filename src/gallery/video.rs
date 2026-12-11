@@ -535,6 +535,12 @@ impl Gallery {
         let before = player.snapshot().clone();
         let polled = player.poll();
         let duration_now = player.snapshot().duration;
+        if let (Some(dur), Some(path)) = (
+            duration_now,
+            self.video.identity.as_ref().map(|id| id.path.clone()),
+        ) {
+            self.video_durations.insert(path, dur);
+        }
         let (will_loop, _) = resolve_loop(duration_now, self.video.loop_override);
         if player.snapshot().looping != will_loop {
             player.set_looping(will_loop);
