@@ -78,7 +78,7 @@ impl Gallery {
                 .into_any_element();
         };
         if self.viewer.peek {
-            return self.render_peek(source, item.modified, cx);
+            return self.render_peek(source, item.modified, item.name.clone(), cx);
         }
 
         let zoom = self.viewer.zoom;
@@ -148,10 +148,13 @@ impl Gallery {
             .into_any_element()
     }
 
+    /// Quick Look (Space on a tile): the photo alone, captioned with its name
+    /// and the keys that leave or open it.
     fn render_peek(
         &self,
         source: ImageSource,
         modified: u64,
+        name: SharedString,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let t = Theme::current();
@@ -175,6 +178,44 @@ impl Gallery {
                     .w_full()
                     .h_full()
                     .object_fit(ObjectFit::Contain),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(20.))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .max_w(px(560.))
+                            .px_3()
+                            .py(px(6.))
+                            .rounded(px(12.))
+                            .bg(gpui::black().opacity(0.72))
+                            .border_1()
+                            .border_color(gpui::white().opacity(0.12))
+                            .text_xs()
+                            .whitespace_nowrap()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(gpui::white())
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_color(gpui::white().opacity(0.7))
+                                    .child("Return opens  ·  Space or Esc closes"),
+                            ),
+                    ),
             )
             .into_any_element()
     }
