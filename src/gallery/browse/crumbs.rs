@@ -4,12 +4,12 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    div, point, prelude::*, px, rgba, AnyElement, Context, MouseButton, MouseDownEvent,
-    SharedString,
+    div, point, prelude::*, px, rgba, AnyElement, Context, FontWeight, MouseButton, MouseDownEvent,
+    SharedString, Window,
 };
 
 use crate::gallery::Gallery;
-use crate::ui::{icon, menu_header, menu_item, menu_panel, Icon, Theme};
+use crate::ui::{icon, menu_header, menu_item, menu_panel, text_width, Icon, Theme};
 
 use super::summary::group;
 use super::BrowseMenu;
@@ -50,6 +50,27 @@ fn crumbs(base: &Path, folder: &Path) -> Vec<Crumb> {
 }
 
 impl Gallery {
+    /// The breadcrumb's natural width, as `render_crumbs` lays it out.
+    pub(super) fn crumbs_width(&self, window: &Window) -> f32 {
+        let parts = crumbs(self.base(), &self.folder);
+        let last = parts.len() - 1;
+        let pin = if self.browse.visit.is_some() { 18. } else { 0. };
+        let names: f32 = parts
+            .iter()
+            .enumerate()
+            .map(|(i, crumb)| {
+                let weight = if i == last {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                };
+                let sep = if i > 0 { 18. + 2. } else { 0. };
+                8. + f32::from(text_width(window, &crumb.label, 13.5, weight)) + sep
+            })
+            .sum();
+        4. + pin + names
+    }
+
     pub(super) fn render_crumbs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::current();
         let visiting = self.browse.visit.is_some();

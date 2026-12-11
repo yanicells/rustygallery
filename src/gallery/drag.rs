@@ -93,6 +93,14 @@ impl Gallery {
             .collect();
 
         self.drop_hint = None;
+        // Before any library is open, a folder opens as one and files have
+        // nowhere to go.
+        if self.first_launch() {
+            if let [dir] = dirs.as_slice() {
+                self.switch_library(dir.clone(), cx);
+            }
+            return;
+        }
         if let Some(dest) = dest {
             if self.prefs.flat_mode {
                 return;
@@ -130,7 +138,9 @@ impl Gallery {
             Some(super::DropHint::OpenLibrary)
         } else {
             None
-        };
+        }
+        // First launch: files have nowhere to go yet.
+        .filter(|h| !self.first_launch() || *h == super::DropHint::OpenLibrary);
         if self.drop_hint != hint {
             self.drop_hint = hint;
             cx.notify();

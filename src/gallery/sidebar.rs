@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use gpui::{
-    div, prelude::*, px, rgba, AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Window,
+    div, prelude::*, px, rgba, AnyElement, Context, CursorStyle, ExternalPaths, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Window,
 };
 
 use crate::media::FolderCount;
@@ -17,7 +17,7 @@ use crate::ui::{
 };
 
 use super::browse::{drag_region, BrowseMenu};
-use super::{About, Gallery, SidebarTab, ToggleSidebar};
+use super::{Gallery, SidebarTab, ToggleShortcuts, ToggleSidebar};
 
 mod library;
 mod pins;
@@ -109,6 +109,7 @@ impl Gallery {
             || self.collision.is_some()
             || self.context.is_some()
             || self.about_open
+            || self.shortcuts_open
             || self.browse.menu.is_some();
         if busy || crate::app::full_keyboard_access() {
             cx.propagate();
@@ -165,7 +166,7 @@ impl Gallery {
     ) -> AnyElement {
         let t = Theme::current();
         let width = self.sidebar.width;
-        let first_launch = !self.prefs.seen_open;
+        let first_launch = self.first_launch();
         let mut body: Vec<AnyElement> = Vec::new();
         if first_launch {
             body.push(self.render_first_launch_sidebar());
@@ -189,6 +190,19 @@ impl Gallery {
             .border_color(rgba(t.line))
             .text_size(px(13.))
             .text_color(rgba(t.tx))
+            // Finder-style: a folder dropped on the sidebar is pinned. Before
+            // any library is open it falls through and opens as the library.
+            .when(!first_launch, |s| {
+                s.can_drop(|value, _, _| {
+                    value
+                        .downcast_ref::<ExternalPaths>()
+                        .is_some_and(|p| p.paths().iter().any(|p| p.is_dir()))
+                })
+                .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(rgba(Theme::current().selbg)))
+                .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                    this.pin_dropped(paths, cx);
+                }))
+            })
             .child(
                 div()
                     .h(px(TITLEBAR_H - 2.))
@@ -236,9 +250,10 @@ impl Gallery {
                             })),
                     )
                     .child(
-                        icon_button("side-help", Icon::Help, true, "About rusty").on_click(
-                            cx.listener(|this, _, window, cx| this.show_about(&About, window, cx)),
-                        ),
+                        icon_button("side-help", Icon::Help, true, "Keyboard Shortcuts ?")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_shortcuts(&ToggleShortcuts, window, cx)
+                            })),
                     ),
             )
             .child(self.render_resize_handle(cx))
@@ -308,8 +323,8 @@ impl Gallery {
                     .line_height(px(17.4))
                     .text_color(rgba(t.tx3))
                     .child(
-                        "Pin the folders you sort into, like Keepers or Family; \
-                         numbers 1–9 then move files there. Drop them here.",
+                        "Pin the folders you visit often, like Keepers or Family, \
+                         to jump to them in one click.",
                     ),
             )
             .into_any_element()
@@ -329,26 +344,6 @@ fn section_header(label: &'static str) -> gpui::Div {
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgba(Theme::current().tx3))
         .child(label)
-}
-
-/// A pin digit badge: dashed when the pin is inert (D15).
-fn digit_badge(n: usize, inert: bool, lit: bool) -> impl IntoElement {
-    let t = Theme::current();
-    div()
-        .w(px(18.))
-        .h(px(16.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(4.))
-        .border_1()
-        .when(inert, |s| s.border_dashed().border_color(rgba(t.tx2)))
-        .when(!inert, |s| s.border_color(rgba(t.line2)))
-        .text_size(px(10.))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(if lit { rgba(t.tx2) } else { rgba(t.tx3) })
-        .child(n.to_string())
 }
 
 /// The bg of a sidebar row: lit, hovered or plain.

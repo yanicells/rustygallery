@@ -1,6 +1,6 @@
-use std::{fs, time::SystemTime};
+use std::{fs, sync::Mutex, time::SystemTime};
 
-use gpui::{Action, App, DummyKeyboardMapper, KeyBinding, KeyBindingContextPredicate};
+use gpui::{Action, App, DummyKeyboardMapper, KeyBinding, KeyBindingContextPredicate, Keystroke};
 
 use crate::gallery::{
     About, CloseName, CloseSearch, CloseViewer, ConfirmName, ConfirmSearch, CopyPath,
@@ -10,11 +10,11 @@ use crate::gallery::{
     MoveDown, MoveLeft, MoveRight, MoveTo, MoveToTrash, MoveUp, NewFolder, NextItem, OpenFocused,
     OpenFolder, PageDown, PageUp, PasteSelection, Quit, RenameFocused, ResetZoom, RevealInFinder,
     RotateLeft, RotateRight, SelectAll, SidebarTab, ToggleFlat, ToggleFullscreen, ToggleSaved,
-    ToggleSearch, ToggleSidebar, ToggleSlideshow, ToggleSortDir, ToggleStar, ToggleVideoPref, Undo,
-    VideoFrameBack, VideoFrameForward, VideoMute, VideoSeekBack, VideoSeekBack10, VideoSeekEnd,
-    VideoSeekForward, VideoSeekForward10, VideoSeekStart, VideoSpeedDown, VideoSpeedUp,
-    VideoToggleChrome, VideoToggleLoop, VideoTogglePlayback, VideoVolumeDown, VideoVolumeUp,
-    ViewActual, ViewFill, ViewFit,
+    ToggleSearch, ToggleShortcuts, ToggleSidebar, ToggleSlideshow, ToggleSortDir, ToggleStar,
+    ToggleVideoPref, Undo, VideoFrameBack, VideoFrameForward, VideoMute, VideoSeekBack,
+    VideoSeekBack10, VideoSeekEnd, VideoSeekForward, VideoSeekForward10, VideoSeekStart,
+    VideoSpeedDown, VideoSpeedUp, VideoToggleChrome, VideoToggleLoop, VideoTogglePlayback,
+    VideoVolumeDown, VideoVolumeUp, ViewActual, ViewFill, ViewFit,
 };
 use crate::prefs::Prefs;
 
@@ -97,6 +97,7 @@ home Browse GoHome
 end Browse GoEnd
 pageup Browse PageUp
 pagedown Browse PageDown
+? Gallery ToggleShortcuts
 "#;
 
 /// Bindings added after the first keymap shipped. Older key files get each
@@ -130,6 +131,7 @@ const ADDED_DEFAULTS: &[(&str, &str, &str)] = &[
     ("end", "Browse", "GoEnd"),
     ("pageup", "Browse", "PageUp"),
     ("pagedown", "Browse", "PageDown"),
+    ("?", "Gallery", "ToggleShortcuts"),
 ];
 
 /// Added bindings that deliberately take over a `Gallery` key while a video is
@@ -141,6 +143,15 @@ const ADDED_OVERRIDES: &[(&str, &str, &str)] = &[
     ("f", "Video", "ToggleFullscreen"),
 ];
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct KeyEntry {
+    key: String,
+    context: Option<String>,
+    action: String,
+}
+
+static ACTIVE_KEYS: Mutex<Vec<KeyEntry>> = Mutex::new(Vec::new());
+
 pub fn path() -> std::path::PathBuf {
     Prefs::support_dir().join("keys.txt")
 }
@@ -149,8 +160,7 @@ pub fn install(cx: &mut App) {
     ensure_file();
     let bindings =
         load().unwrap_or_else(|()| parse(DEFAULT_KEYS).expect("built-in keymap must be valid"));
-    cx.clear_key_bindings();
-    cx.bind_keys(with_added_defaults(bindings));
+    apply(bindings, cx);
 }
 
 pub fn watch(cx: &App) {
@@ -167,12 +177,120 @@ pub fn watch(cx: &App) {
         let Ok(bindings) = load() else {
             continue;
         };
-        let _ = cx.update(|cx| {
-            cx.clear_key_bindings();
-            cx.bind_keys(with_added_defaults(bindings));
-        });
+        let _ = cx.update(|cx| apply(bindings, cx));
     })
     .detach();
+}
+
+fn apply(bindings: Vec<KeyBinding>, cx: &mut App) {
+    let bindings = with_added_defaults(bindings);
+    let entries = summarize(&bindings);
+    if let Ok(mut active) = ACTIVE_KEYS.lock() {
+        *active = entries;
+    }
+    cx.clear_key_bindings();
+    cx.bind_keys(bindings);
+}
+
+fn summarize(bindings: &[KeyBinding]) -> Vec<KeyEntry> {
+    bindings
+        .iter()
+        .filter_map(|b| {
+            let key = b
+                .keystrokes()
+                .iter()
+                .map(|k| format_keystroke(k.inner()))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if key.is_empty() {
+                return None;
+            }
+            let context = b.predicate().map(|p| p.to_string());
+            let name = b.action().name();
+            let action = name.rsplit("::").next().unwrap_or(name).to_string();
+            Some(KeyEntry {
+                key,
+                context,
+                action,
+            })
+        })
+        .collect()
+}
+
+/// Active keycaps bound to `action` in `context` (`"*"` for global bindings),
+/// read from the live keymap (or `DEFAULT_KEYS` before `install` runs).
+pub(crate) fn keys_for(context: &str, action: &str) -> Vec<String> {
+    let snapshot = ACTIVE_KEYS
+        .lock()
+        .ok()
+        .filter(|entries| !entries.is_empty())
+        .map(|entries| entries.clone())
+        .unwrap_or_else(default_entries);
+    keys_in(&snapshot, context, action)
+}
+
+#[cfg(test)]
+pub(crate) fn default_keys_for(context: &str, action: &str) -> Vec<String> {
+    keys_in(&default_entries(), context, action)
+}
+
+fn default_entries() -> Vec<KeyEntry> {
+    summarize(&with_added_defaults(
+        parse(DEFAULT_KEYS).expect("built-in keymap must be valid"),
+    ))
+}
+
+fn keys_in(entries: &[KeyEntry], context: &str, action: &str) -> Vec<String> {
+    let want_ctx = (context != "*").then_some(context);
+    let mut out = Vec::new();
+    for entry in entries {
+        if entry.action == action
+            && entry.context.as_deref() == want_ctx
+            && !out.contains(&entry.key)
+        {
+            out.push(entry.key.clone());
+        }
+    }
+    out
+}
+
+/// Human-readable macOS-style keycap label for a GPUI keystroke.
+pub(crate) fn format_keystroke(k: &Keystroke) -> String {
+    let mut out = String::new();
+    if k.modifiers.control {
+        out.push('⌃');
+    }
+    if k.modifiers.alt {
+        out.push('⌥');
+    }
+    if k.modifiers.shift {
+        out.push('⇧');
+    }
+    if k.modifiers.platform {
+        out.push('⌘');
+    }
+    match k.key.as_str() {
+        "left" => out.push('←'),
+        "right" => out.push('→'),
+        "up" => out.push('↑'),
+        "down" => out.push('↓'),
+        "enter" => out.push('↩'),
+        "space" => out.push_str("Space"),
+        "escape" => out.push_str("Esc"),
+        "backspace" => out.push('⌫'),
+        "delete" => out.push('⌦'),
+        "tab" => out.push_str("Tab"),
+        "home" => out.push_str("Home"),
+        "end" => out.push_str("End"),
+        "pageup" => out.push_str("PgUp"),
+        "pagedown" => out.push_str("PgDn"),
+        key if key.len() == 1 => out.push_str(&key.to_ascii_uppercase()),
+        key if key.starts_with('f') && key[1..].bytes().all(|b| b.is_ascii_digit()) => {
+            out.push_str(&key.to_ascii_uppercase());
+        }
+        key => out.push_str(key),
+    }
+    out
 }
 
 fn ensure_file() {
@@ -330,6 +448,7 @@ pub(super) fn action_named(name: &str) -> Option<Box<dyn Action>> {
         "ViewFill" => Box::new(ViewFill),
         "ViewActual" => Box::new(ViewActual),
         "About" => Box::new(About),
+        "ToggleShortcuts" => Box::new(ToggleShortcuts),
         "ToggleSidebar" => Box::new(ToggleSidebar),
         "SidebarTab" => Box::new(SidebarTab),
         "HistoryBack" => Box::new(HistoryBack),

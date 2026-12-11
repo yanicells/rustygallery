@@ -31,6 +31,7 @@ mod name;
 mod ops;
 mod preview;
 mod search;
+mod shortcuts;
 mod sidebar;
 mod sort;
 mod toast;
@@ -126,6 +127,7 @@ actions!(
         VideoVolumeUp,
         VideoVolumeDown,
         About,
+        ToggleShortcuts,
         ToggleSidebar,
         SidebarTab,
         HistoryBack,
@@ -227,6 +229,7 @@ pub struct Gallery {
     watch_stamp: Option<u64>,
     drop_hint: Option<DropHint>,
     about_open: bool,
+    shortcuts_open: bool,
     browse: BrowseState,
     sidebar: SidebarState,
     _bounds: Option<Subscription>,
@@ -240,6 +243,8 @@ pub struct Gallery {
 pub(super) enum DropHint {
     OpenLibrary,
     ImportHere,
+    /// A folder held over the sidebar pins on drop.
+    Pin,
 }
 
 impl Gallery {
@@ -303,6 +308,7 @@ impl Gallery {
             watch_stamp: None,
             drop_hint: None,
             about_open: false,
+            shortcuts_open: false,
             browse: BrowseState::default(),
             sidebar,
             _bounds: None,
@@ -404,6 +410,10 @@ impl Gallery {
     }
 
     fn load_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        // Nothing is listed before the first folder is chosen (J1).
+        if self.first_launch() {
+            return;
+        }
         self.reset_viewer(cx);
         self.stop_slideshow();
         self.folder = folder.clone();
@@ -564,6 +574,10 @@ impl Gallery {
     }
 
     fn close_viewer(&mut self, _: &CloseViewer, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shortcuts_open {
+            self.close_shortcuts(cx);
+            return;
+        }
         if self.about_open {
             self.close_about(cx);
             return;
@@ -805,7 +819,6 @@ impl Gallery {
                 return;
             };
             this.update(cx, |this, cx| {
-                this.prefs.mark_opened();
                 this.switch_library(folder, cx);
             })
             .ok();

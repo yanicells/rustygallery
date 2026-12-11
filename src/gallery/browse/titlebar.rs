@@ -7,6 +7,7 @@ use crate::gallery::{Filter, Gallery, HistoryBack, HistoryForward, ToggleSearch,
 use crate::media::{Entry, FolderCount, MediaKind};
 use crate::ui::{icon, icon_button, text_tooltip, Icon, Theme, TITLEBAR_H};
 
+use super::collapse::{measure, Collapse, CHIP_LABELS, SEARCH_W};
 use super::summary::{count_label, recursive_tip};
 
 /// Room for the traffic lights when the titlebar starts at the window edge.
@@ -40,13 +41,23 @@ impl Gallery {
         &self,
         sidebar_shown: bool,
         shown: usize,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = Theme::current();
-        let first_launch = !self.prefs.seen_open;
+        let first_launch = self.first_launch();
         let has_subfolders = self.entries.iter().any(|e| matches!(e, Entry::Folder(_)));
-        let count = (!self.loading && !first_launch).then(|| {
-            let label = count_label(self.own_count(), self.filter, shown);
+        let label = (!self.loading && !first_launch)
+            .then(|| count_label(self.own_count(), has_subfolders, self.filter, shown));
+        let lead = if sidebar_shown { 10. } else { LIGHTS_W + 32. };
+        // Back/forward, the 8 pt spacer, trailing padding and the row's gaps.
+        let fixed = lead + 2. * 28. + 8. + 12. + 6. * 6.;
+        let room = f32::from(window.viewport_size().width)
+            - self.sidebar_width(window)
+            - fixed
+            - self.crumbs_width(window);
+        let collapse = Collapse::fit(room, &measure(window, label.as_deref()));
+        let count = label.filter(|_| !collapse.hide_count).map(|label| {
             div()
                 .id("count")
                 .ml(px(8.))
@@ -85,15 +96,6 @@ impl Gallery {
                         })),
                 )
             })
-            .when(first_launch, |s| {
-                s.child(
-                    div()
-                        .ml(px(4.))
-                        .text_size(px(13.5))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("rusty"),
-                )
-            })
             .when(!first_launch, |s| {
                 s.child(
                     icon_button("back", Icon::ChevronLeft, self.can_go_back(), "Back ⌘[")
@@ -119,15 +121,28 @@ impl Gallery {
             })
             .child(div().flex_1().min_w(px(8.)).h_full())
             .when(!first_launch, |s| {
-                s.child(self.render_chips(cx))
-                    .child(self.render_search_entry(cx))
+                s.child(self.render_chips(collapse.icon_chips, cx)).child(
+                    if collapse.search_button {
+                        icon_button("search-button", Icon::Search, true, "Search ⌘K")
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_search(&ToggleSearch, window, cx)
+                            }))
+                            .into_any_element()
+                    } else {
+                        self.render_search_entry(cx)
+                    },
+                )
             })
     }
 
-    fn render_chips(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The filter chips; `icon_only` drops the labels of chips with a glyph
+    /// and moves them into tooltips (D42 collapse).
+    fn render_chips(&self, icon_only: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = Theme::current();
         let chip = |id: &'static str, label: &'static str, glyph: Option<Icon>, filter: Filter| {
             let on = self.filter == filter;
+            let bare = icon_only && glyph.is_some();
             div()
                 .id(id)
                 .flex()
@@ -148,7 +163,8 @@ impl Gallery {
                         .hover(|s| s.text_color(rgba(t.tx)))
                 })
                 .children(glyph.map(|g| icon(g, 12., if on { rgba(t.tx) } else { rgba(t.tx2) })))
-                .child(label)
+                .when(!bare, |s| s.child(label))
+                .when(bare, |s| s.tooltip(text_tooltip(label)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, _, cx| this.set_filter(filter, cx)))
         };
@@ -162,22 +178,22 @@ impl Gallery {
             .bg(rgba(t.hover))
             .border_1()
             .border_color(rgba(t.line))
-            .child(chip("chip-all", "All", None, Filter::All))
+            .child(chip("chip-all", CHIP_LABELS[0], None, Filter::All))
             .child(chip(
                 "chip-photos",
-                "Photos",
+                CHIP_LABELS[1],
                 Some(Icon::Image),
                 Filter::Images,
             ))
             .child(chip(
                 "chip-videos",
-                "Videos",
+                CHIP_LABELS[2],
                 Some(Icon::Video),
                 Filter::Videos,
             ))
             .child(chip(
                 "chip-starred",
-                "Starred",
+                CHIP_LABELS[3],
                 Some(Icon::Star),
                 Filter::Favorites,
             ))
@@ -194,7 +210,7 @@ impl Gallery {
             .unwrap_or_default();
         div()
             .id("search-entry")
-            .w(px(200.))
+            .w(px(SEARCH_W))
             .h(px(28.))
             .flex_none()
             .flex()

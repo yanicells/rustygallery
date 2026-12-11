@@ -11,7 +11,11 @@ use super::{DropHint, Gallery};
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Theme::set_current(Theme::resolve(&self.prefs.theme, window.appearance()));
-        window.set_window_title(&format!("rusty — {}", self.folder.display()));
+        if self.first_launch() {
+            window.set_window_title("rusty gallery");
+        } else {
+            window.set_window_title(&format!("rusty gallery — {}", self.folder.display()));
+        }
         self.settle_sidebar(window);
 
         let selected = self.selected;
@@ -24,14 +28,15 @@ impl Render for Gallery {
         let t = Theme::current();
         let video_stage = self.video_stage_up();
 
-        let key_context =
-            if self.selected_video_path().is_some() && !self.player_shortcuts_blocked() {
-                "Gallery Video"
-            } else if selected.is_none() {
-                "Gallery Browse"
-            } else {
-                "Gallery"
-            };
+        let key_context = if self.shortcuts_open {
+            "Gallery"
+        } else if self.selected_video_path().is_some() && !self.player_shortcuts_blocked() {
+            "Gallery Video"
+        } else if selected.is_none() {
+            "Gallery Browse"
+        } else {
+            "Gallery"
+        };
 
         let root = div()
             .id("gallery")
@@ -64,6 +69,7 @@ impl Render for Gallery {
             .on_action(cx.listener(Self::cycle_theme))
             .on_action(cx.listener(Self::toggle_video_pref))
             .on_action(cx.listener(Self::show_about))
+            .on_action(cx.listener(Self::toggle_shortcuts))
             .on_action(cx.listener(Self::toggle_search))
             .on_action(cx.listener(Self::reveal_in_finder))
             .on_action(cx.listener(Self::copy_path))
@@ -121,9 +127,13 @@ impl Render for Gallery {
                 this.drop_external(None, paths, window, cx);
             }))
             .on_drag_move::<ExternalPaths>(cx.listener(
-                |this, event: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
+                |this, event: &gpui::DragMoveEvent<ExternalPaths>, window, cx| {
                     let paths = event.drag(cx).clone();
-                    this.hint_external(&paths, cx);
+                    if f32::from(event.event.position.x) < this.sidebar_width(window) {
+                        this.hint_pin(&paths, cx);
+                    } else {
+                        this.hint_external(&paths, cx);
+                    }
                 },
             ))
             .on_mouse_move(cx.listener(|this, e, _, cx| this.resize_sidebar(e, cx)))
@@ -146,7 +156,7 @@ impl Render for Gallery {
                     .flex()
                     .flex_col()
                     .min_w_0()
-                    .child(self.render_titlebar(sidebar_shown, visible.len(), cx))
+                    .child(self.render_titlebar(sidebar_shown, visible.len(), window, cx))
                     .child(self.render_grid_area(visible, window, cx))
             }));
 
@@ -166,6 +176,7 @@ impl Render for Gallery {
             s.child(self.render_browse_menu(menu, window, cx))
         })
         .when(self.toast.is_some(), |s| s.child(self.render_toast(cx)))
+        .when(self.shortcuts_open, |s| s.child(self.render_shortcuts(cx)))
         .when(self.about_open, |s| s.child(self.render_about(cx)))
     }
 }
@@ -177,10 +188,19 @@ impl Gallery {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.first_launch() {
+            return self.render_first_launch(cx);
+        }
         let t = Theme::current();
         let loading = self.loading;
         let count = self.entries.len();
         let visible_count = visible.len();
+        let name = self
+            .folder
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.folder.display().to_string());
+        let can_go_up = self.folder != self.base();
         div()
             .id("grid")
             .flex_1()
@@ -196,6 +216,7 @@ impl Gallery {
                 let text = match hint {
                     DropHint::OpenLibrary => "Drop to open this folder",
                     DropHint::ImportHere => "Drop to add to this folder",
+                    DropHint::Pin => "Drop to pin this folder",
                 };
                 s.child(
                     div()
@@ -235,22 +256,25 @@ impl Gallery {
                             div()
                                 .text_lg()
                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                .child("Open a folder to start"),
+                                .child(format!("“{name}” has no photos or videos")),
                         )
                         .child(
                             div()
                                 .text_sm()
                                 .text_color(rgba(t.tx2))
-                                .child("Photos and videos in that folder show up here."),
+                                .child("Add some in Finder and they show up here."),
                         )
-                        .child(btn(
-                            "open-empty",
-                            "Open Folder",
-                            false,
-                            true,
-                            cx,
-                            |this, _, _, cx| this.pick_folder(cx),
-                        )),
+                        .child(if can_go_up {
+                            btn("empty-up", "Back to Enclosing Folder", false, true, cx, {
+                                |this, _, _, cx| this.go_parent(cx)
+                            })
+                            .into_any_element()
+                        } else {
+                            btn("empty-open", "Open Another Folder…", false, true, cx, {
+                                |this, _, _, cx| this.pick_folder(cx)
+                            })
+                            .into_any_element()
+                        }),
                 )
             })
             .when(!loading && count > 0 && visible_count == 0, |s| {
