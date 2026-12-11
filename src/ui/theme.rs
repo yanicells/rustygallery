@@ -63,6 +63,9 @@ pub struct Theme {
 
 /// Star badge amber, the same in both themes.
 pub const STAR: u32 = 0xffb224ff;
+/// Floating pills: near-black with a hairline, the same in both themes.
+pub const PILL: u32 = 0x18181ceb;
+pub const PILL_LINE: u32 = 0xffffff1f;
 
 thread_local! {
     static CURRENT: Cell<Theme> = const { Cell::new(Theme::DARK) };

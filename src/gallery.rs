@@ -120,6 +120,15 @@ actions!(
         SidebarTab,
         HistoryBack,
         HistoryForward,
+        SelectAll,
+        ExtendLeft,
+        ExtendRight,
+        ExtendUp,
+        ExtendDown,
+        GoHome,
+        GoEnd,
+        PageUp,
+        PageDown,
     ]
 );
 
@@ -432,7 +441,6 @@ impl Gallery {
                 if let Some(path) = restore {
                     this.focused = this.entries.iter().position(|e| e.path() == path);
                     if let Some(i) = this.focused {
-                        this.checked.insert(i);
                         this.anchor = Some(i);
                         if matches!(
                             &this.entries[i],
@@ -567,7 +575,9 @@ impl Gallery {
             cx.notify();
             return;
         }
-        self.close_stage(cx);
+        if !self.close_stage(cx) {
+            self.collapse_selection(cx);
+        }
     }
 
     /// Leave the Stage for Browse, landing on the tile it showed (its
@@ -1188,42 +1198,6 @@ impl Gallery {
         let _ = window;
     }
 
-    fn click_tile(&mut self, index: usize, event: &gpui::ClickEvent, cx: &mut Context<Self>) {
-        let mods = event.modifiers();
-        if mods.secondary() {
-            self.toggle_checked(index, cx);
-            return;
-        }
-        if mods.shift {
-            self.range_check(index, cx);
-            return;
-        }
-        self.open_entry(index, cx);
-    }
-
-    fn toggle_checked(&mut self, index: usize, cx: &mut Context<Self>) {
-        if !self.checked.remove(&index) {
-            self.checked.insert(index);
-        }
-        self.focused = Some(index);
-        self.anchor = Some(index);
-        cx.notify();
-    }
-
-    fn range_check(&mut self, index: usize, cx: &mut Context<Self>) {
-        let vis = self.visible_indices();
-        if vis.is_empty() {
-            return;
-        }
-        let start = self.anchor.or(self.focused).unwrap_or(index);
-        self.checked.clear();
-        for i in range_select(&vis, start, index) {
-            self.checked.insert(i);
-        }
-        self.focused = Some(index);
-        cx.notify();
-    }
-
     pub(crate) fn entry_path(&self, i: usize) -> Option<PathBuf> {
         self.entries.get(i).map(|e| e.path().to_path_buf())
     }
@@ -1462,7 +1436,7 @@ fn action_targets(
     }
 }
 
-fn range_select(visible: &[usize], anchor: usize, to: usize) -> Vec<usize> {
+pub(crate) fn range_select(visible: &[usize], anchor: usize, to: usize) -> Vec<usize> {
     let a = visible.iter().position(|&i| i == anchor).unwrap_or(0);
     let b = visible.iter().position(|&i| i == to).unwrap_or(0);
     let (lo, hi) = if a <= b { (a, b) } else { (b, a) };

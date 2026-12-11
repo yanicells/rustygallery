@@ -37,6 +37,7 @@ icons! {
     ChevronLeft => "chevron-left",
     ChevronRight => "chevron-right",
     Folder => "folder",
+    FolderMove => "folder-move",
     Gear => "gear",
     Help => "help",
     Image => "image",
@@ -49,8 +50,10 @@ icons! {
     Sidebar => "sidebar",
     Star => "star",
     StarFill => "star-fill",
+    Trash => "trash",
     Video => "video",
     VideoBroken => "video-broken",
+    X => "x",
 }
 
 /// Serves the embedded icons to GPUI's `svg()` element.
@@ -81,12 +84,7 @@ mod tests {
 
     #[test]
     fn every_icon_is_embedded() {
-        for icon in [
-            Icon::Folder,
-            Icon::ChevronRight,
-            Icon::StarFill,
-            Icon::Check,
-        ] {
+        for icon in [Icon::Folder, Icon::ChevronRight, Icon::StarFill, Icon::X] {
             assert!(embedded(icon.path()).is_some(), "{icon:?}");
         }
     }

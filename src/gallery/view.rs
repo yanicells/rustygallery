@@ -93,6 +93,15 @@ impl Render for Gallery {
             .on_action(cx.listener(Self::tab_sidebar))
             .on_action(cx.listener(Self::history_back))
             .on_action(cx.listener(Self::history_forward))
+            .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(Self::extend_left))
+            .on_action(cx.listener(Self::extend_right))
+            .on_action(cx.listener(Self::extend_up))
+            .on_action(cx.listener(Self::extend_down))
+            .on_action(cx.listener(Self::go_home))
+            .on_action(cx.listener(Self::go_end))
+            .on_action(cx.listener(Self::page_up))
+            .on_action(cx.listener(Self::page_down))
             .size_full()
             .flex()
             .flex_row()
@@ -244,6 +253,7 @@ impl Gallery {
             .when(!loading && visible_count > 0, |s| {
                 s.child(self.render_grid(visible, window, cx))
             })
+            .children(self.render_selection_pill(cx))
             .into_any_element()
     }
 

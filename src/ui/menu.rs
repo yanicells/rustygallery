@@ -53,3 +53,16 @@ pub fn menu_separator() -> Div {
         .h(px(1.))
         .bg(rgba(Theme::current().line2))
 }
+
+/// A floating pill: near-black, hairline border, 12 pt radius (§3 Stage).
+pub fn pill() -> Div {
+    div()
+        .flex()
+        .items_center()
+        .rounded(px(12.))
+        .bg(rgba(super::theme::PILL))
+        .border_1()
+        .border_color(rgba(super::theme::PILL_LINE))
+        .shadow_lg()
+        .text_color(rgba(0xf2f2f4ff))
+}

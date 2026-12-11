@@ -10,6 +10,8 @@ use super::{Gallery, HistoryBack, HistoryForward};
 mod counts;
 mod crumbs;
 mod history;
+mod pill;
+mod selection;
 mod summary;
 mod titlebar;
 
