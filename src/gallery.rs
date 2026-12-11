@@ -320,6 +320,8 @@ impl Gallery {
         gallery._activation = Some(cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.show_playback(cx);
+                // A drive may have been mounted or ejected meanwhile.
+                this.refresh_places(cx);
                 return;
             }
             // A release in another app never reaches the seek bar.

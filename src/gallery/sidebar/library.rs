@@ -9,6 +9,7 @@ use gpui::{
 use crate::gallery::browse::{cached_total, group, BrowseMenu, LitRow};
 use crate::gallery::{Gallery, ToggleVideoPref};
 
+use super::PlaceState;
 use crate::ui::{
     fit, icon, menu_header, menu_item, menu_panel, menu_separator, text_tooltip, text_width, Icon,
     Theme,
@@ -38,6 +39,7 @@ impl Gallery {
         if self.browse.menu != Some(BrowseMenu::Libraries) {
             return;
         }
+        self.refresh_places(cx);
         let recents = self.prefs.recents.clone();
         cx.spawn(async move |this, cx| {
             let totals: HashMap<_, _> = cx
@@ -162,12 +164,29 @@ impl Gallery {
         let mut menu = menu_panel().w(px(318.)).child(menu_header("Libraries"));
         for (i, path) in self.prefs.recents.iter().enumerate() {
             let current = *path == self.root;
-            let total = if current {
-                self.browse.counts.get(path)
+            let state = self.place(path);
+            let offline = state == PlaceState::Offline;
+            let missing = state == PlaceState::Missing;
+            let status: SharedString = if offline {
+                "Not connected".into()
+            } else if missing {
+                "Missing · Locate…".into()
             } else {
-                self.sidebar.library_totals.get(path).copied()
+                let total = if current {
+                    self.browse.counts.get(path)
+                } else {
+                    self.sidebar.library_totals.get(path).copied()
+                };
+                total.map(|c| group(c.media)).unwrap_or_default().into()
             };
-            let status: SharedString = total.map(|c| group(c.media)).unwrap_or_default().into();
+            let glyph = if offline {
+                Icon::DriveSlash
+            } else if missing {
+                Icon::FolderQuestion
+            } else {
+                Icon::Folder
+            };
+            let dim = offline || missing;
             let target = path.clone();
             // Panel 318 minus padding, icon, gaps and the status column.
             let status_w: f32 = text_width(window, &status, 12., gpui::FontWeight::NORMAL).into();
@@ -194,7 +213,15 @@ impl Gallery {
                     .gap(px(10.))
                     .group("library-item")
                     .when(current, |s| s.bg(rgba(t.rowsel)))
-                    .child(icon(Icon::Folder, 16., rgba(t.sel)))
+                    .when(offline, |s| {
+                        s.cursor_default()
+                            .hover(|s| s.bg(rgba(t.hover)).text_color(rgba(t.tx)))
+                    })
+                    .child(icon(
+                        glyph,
+                        16.,
+                        if dim { rgba(t.tx3) } else { rgba(t.sel) },
+                    ))
                     .child(
                         div()
                             .flex()
@@ -203,7 +230,12 @@ impl Gallery {
                             .flex_1()
                             .min_w_0()
                             .overflow_hidden()
-                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(name))
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .when(dim, |s| s.text_color(rgba(t.tx2)))
+                                    .child(name),
+                            )
                             .child(
                                 div()
                                     .text_size(px(11.5))
@@ -222,8 +254,15 @@ impl Gallery {
                             .child(status),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        if offline {
+                            return;
+                        }
                         this.browse.menu = None;
-                        this.switch_library(target.clone(), cx);
+                        if missing {
+                            this.pick_folder(cx);
+                        } else {
+                            this.switch_library(target.clone(), cx);
+                        }
                     })),
             );
         }

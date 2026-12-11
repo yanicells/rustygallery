@@ -132,6 +132,7 @@ impl Gallery {
         let counted = self.base().to_path_buf();
         self.ensure_counts(counted, cx);
         self.flush_recounts(cx);
+        self.refresh_places(cx);
     }
 
     /// A forward navigation inside the current library or visit: pushes the
@@ -209,6 +210,7 @@ impl Gallery {
         self.prefs.saved.retain(|p| p != path);
         self.prefs.save();
         self.browse.history.forget_visit(path);
+        self.refresh_places(cx);
         if self.browse.visit.as_deref() == Some(path) {
             self.browse.visit = None;
             let root = self.root.clone();

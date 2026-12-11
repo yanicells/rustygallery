@@ -43,8 +43,9 @@ impl Gallery {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = Theme::current();
+        let first_launch = !self.prefs.seen_open;
         let has_subfolders = self.entries.iter().any(|e| matches!(e, Entry::Folder(_)));
-        let count = (!self.loading).then(|| {
+        let count = (!self.loading && !first_launch).then(|| {
             let label = count_label(self.own_count(), self.filter, shown);
             div()
                 .id("count")
@@ -84,30 +85,43 @@ impl Gallery {
                         })),
                 )
             })
-            .child(
-                icon_button("back", Icon::ChevronLeft, self.can_go_back(), "Back ⌘[")
+            .when(first_launch, |s| {
+                s.child(
+                    div()
+                        .ml(px(4.))
+                        .text_size(px(13.5))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child("rusty"),
+                )
+            })
+            .when(!first_launch, |s| {
+                s.child(
+                    icon_button("back", Icon::ChevronLeft, self.can_go_back(), "Back ⌘[")
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.history_back(&HistoryBack, window, cx)
+                        })),
+                )
+                .child(
+                    icon_button(
+                        "forward",
+                        Icon::ChevronRight,
+                        self.can_go_forward(),
+                        "Forward ⌘]",
+                    )
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.history_back(&HistoryBack, window, cx)
+                        this.history_forward(&HistoryForward, window, cx)
                     })),
-            )
-            .child(
-                icon_button(
-                    "forward",
-                    Icon::ChevronRight,
-                    self.can_go_forward(),
-                    "Forward ⌘]",
                 )
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.history_forward(&HistoryForward, window, cx)
-                })),
-            )
-            .child(self.render_crumbs(cx))
-            .children(count)
+                .child(self.render_crumbs(cx))
+                .children(count)
+            })
             .child(div().flex_1().min_w(px(8.)).h_full())
-            .child(self.render_chips(cx))
-            .child(self.render_search_entry(cx))
+            .when(!first_launch, |s| {
+                s.child(self.render_chips(cx))
+                    .child(self.render_search_entry(cx))
+            })
     }
 
     fn render_chips(&self, cx: &mut Context<Self>) -> AnyElement {

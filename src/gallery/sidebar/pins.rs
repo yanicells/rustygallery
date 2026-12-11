@@ -13,6 +13,7 @@ use crate::gallery::Gallery;
 use crate::media::Entry;
 use crate::ui::{fit, icon, menu_item, menu_panel, menu_separator, text_tooltip, Icon, Theme};
 
+use super::places::PlaceState;
 use super::{digit_badge, row_base, section_header};
 
 /// Pins past the ninth have no digit.
@@ -78,6 +79,7 @@ impl Gallery {
         if !self.prefs.is_saved(&target) {
             self.prefs.saved.push(target);
             self.prefs.save();
+            self.refresh_places(cx);
         }
         cx.notify();
     }
@@ -137,8 +139,15 @@ impl Gallery {
     ) -> AnyElement {
         let t = Theme::current();
         let name = pin_name(&path);
+        let state = self.place(&path);
+        let ready = state == PlaceState::Ready;
         let digit = (i < DIGITS).then_some(i + 1);
-        let inert = self.pin_inert(&path);
+        let inert = !ready || self.pin_inert(&path);
+        let glyph = match state {
+            PlaceState::Ready => Icon::Folder,
+            PlaceState::Offline => Icon::DriveSlash,
+            PlaceState::Missing => Icon::FolderQuestion,
+        };
         let room =
             self.sidebar.width - 16. - 9. - 15. - 6. - 9. - if digit.is_some() { 25. } else { 0. };
         let (label, cut) = fit(
@@ -148,6 +157,11 @@ impl Gallery {
             gpui::FontWeight::NORMAL,
             px(room),
         );
+        let tip: Option<SharedString> = match state {
+            PlaceState::Offline => Some("Not connected".into()),
+            PlaceState::Missing => Some(format!("{name} was moved or deleted").into()),
+            PlaceState::Ready => cut.then(|| name.clone().into()),
+        };
         let drag = PinDrag {
             index: i,
             name: name.clone().into(),
@@ -155,14 +169,30 @@ impl Gallery {
         let open = path.clone();
         row_base(("pin", i), lit)
             .pl(px(9.))
-            .when(cut, |s| s.tooltip(text_tooltip(name.clone())))
-            .child(icon(
-                Icon::Folder,
-                15.,
-                if lit { rgba(t.sel) } else { rgba(t.tx2) },
-            ))
+            .when(!ready, |s| s.text_color(rgba(t.tx3)))
+            .when_some(tip, |s, tip| s.tooltip(text_tooltip(tip)))
+            .child(
+                div()
+                    .flex_none()
+                    .when(!ready, |s| s.opacity(0.6))
+                    .child(icon(
+                        glyph,
+                        15.,
+                        if lit {
+                            rgba(t.sel)
+                        } else if ready {
+                            rgba(t.tx2)
+                        } else {
+                            rgba(t.tx3)
+                        },
+                    )),
+            )
             .child(div().flex_1().min_w_0().overflow_hidden().child(label))
-            .children(digit.map(|n| digit_badge(n, inert, lit)))
+            .children(digit.map(|n| {
+                div()
+                    .when(!ready, |s| s.opacity(0.7))
+                    .child(digit_badge(n, inert, lit))
+            }))
             .on_drag(
                 drag,
                 |drag: &PinDrag, _: Point<Pixels>, _: &mut Window, cx: &mut App| {
@@ -197,47 +227,58 @@ impl Gallery {
         let Some(path) = self.prefs.saved.get(index).cloned() else {
             return div().into_any_element();
         };
+        let ready = self.place(&path) == PlaceState::Ready;
         let name = pin_name(&path);
-        let item = |id: &'static str, label: String| menu_item(id).px(px(12.)).child(label);
+        let item = |id: &'static str, label: String, enabled: bool| {
+            menu_item(id)
+                .px(px(12.))
+                .when(!enabled, |s| s.opacity(0.4))
+                .child(label)
+        };
         let (show, reveal, library, copy, unpin) =
             (path.clone(), path.clone(), path.clone(), path.clone(), path);
         menu_panel()
             .min_w(px(200.))
-            .child(
-                item("pin-show", "Show".into()).on_click(cx.listener(move |this, _, _, cx| {
+            // A dimmed item does nothing: it has no click handler.
+            .child(item("pin-show", "Show".into(), ready).when(ready, |s| {
+                s.on_click(cx.listener(move |this, _, _, cx| {
                     this.browse.menu = None;
                     this.open_pin(show.clone(), cx);
-                })),
-            )
+                }))
+            }))
             .child(
-                item("pin-reveal", "Reveal in Finder".into()).on_click(cx.listener(
-                    move |this, _, _, cx| {
+                item("pin-reveal", "Reveal in Finder".into(), ready).when(ready, |s| {
+                    s.on_click(cx.listener(move |this, _, _, cx| {
                         this.browse.menu = None;
                         cx.reveal_path(&reveal);
                         cx.notify();
-                    },
-                )),
+                    }))
+                }),
             )
             .child(
-                item("pin-library", "Open as Library".into()).on_click(cx.listener(
-                    move |this, _, _, cx| {
+                item("pin-library", "Open as Library".into(), ready).when(ready, |s| {
+                    s.on_click(cx.listener(move |this, _, _, cx| {
                         this.browse.menu = None;
                         if library.is_dir() {
                             this.switch_library(library.clone(), cx);
                         }
+                    }))
+                }),
+            )
+            .child(
+                item("pin-copy", "Copy Path".into(), true).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.browse.menu = None;
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            copy.display().to_string(),
+                        ));
+                        cx.notify();
                     },
                 )),
             )
-            .child(item("pin-copy", "Copy Path".into()).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.browse.menu = None;
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy.display().to_string()));
-                    cx.notify();
-                },
-            )))
             .child(menu_separator())
             .child(
-                item("pin-unpin", format!("Unpin “{name}”")).on_click(cx.listener(
+                item("pin-unpin", format!("Unpin “{name}”"), true).on_click(cx.listener(
                     move |this, _, _, cx| {
                         this.browse.menu = None;
                         this.unpin(&unpin, cx);

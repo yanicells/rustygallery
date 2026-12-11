@@ -12,7 +12,8 @@ use gpui::{
 
 use crate::media::FolderCount;
 use crate::ui::{
-    icon_button, Icon, Theme, SIDEBAR_AUTOHIDE, SIDEBAR_MAX, SIDEBAR_MIN, SIDEBAR_W, TITLEBAR_H,
+    icon, icon_button, Icon, Theme, SIDEBAR_AUTOHIDE, SIDEBAR_MAX, SIDEBAR_MIN, SIDEBAR_W,
+    TITLEBAR_H,
 };
 
 use super::browse::{drag_region, BrowseMenu};
@@ -20,7 +21,10 @@ use super::{About, Gallery, SidebarTab, ToggleSidebar};
 
 mod library;
 mod pins;
+mod places;
 mod tree;
+
+use places::PlaceState;
 
 const FOOTER_H: f32 = 44.0;
 
@@ -39,6 +43,7 @@ pub(crate) struct SidebarState {
     reading: HashSet<PathBuf>,
     /// Recent libraries' last cached totals, read when the switcher opens.
     library_totals: HashMap<PathBuf, FolderCount>,
+    places: HashMap<PathBuf, PlaceState>,
 }
 
 impl SidebarState {
@@ -160,11 +165,15 @@ impl Gallery {
     ) -> AnyElement {
         let t = Theme::current();
         let width = self.sidebar.width;
-        let body = [
-            self.render_library_row(window, cx),
-            self.render_tree(window, cx),
-            self.render_pins(window, cx),
-        ];
+        let first_launch = !self.prefs.seen_open;
+        let mut body: Vec<AnyElement> = Vec::new();
+        if first_launch {
+            body.push(self.render_first_launch_sidebar());
+        } else {
+            body.push(self.render_library_row(window, cx));
+            body.push(self.render_tree(window, cx));
+            body.push(self.render_pins(window, cx));
+        }
         let menu_open = matches!(self.browse.menu, Some(BrowseMenu::Settings));
 
         div()
@@ -271,6 +280,39 @@ impl Gallery {
                     cx.notify();
                 }),
             )
+    }
+
+    fn render_first_launch_sidebar(&self) -> AnyElement {
+        let t = Theme::current();
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .h(px(30.))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .pl(px(9.))
+                    .text_size(px(13.5))
+                    .text_color(rgba(t.tx3))
+                    .child(icon(Icon::Folder, 15., rgba(t.tx3)))
+                    .child("No folder open"),
+            )
+            .child(section_header("Pinned"))
+            .child(
+                div()
+                    .px(px(9.))
+                    .pt(px(4.))
+                    .text_size(px(12.))
+                    .line_height(px(17.4))
+                    .text_color(rgba(t.tx3))
+                    .child(
+                        "Pin the folders you sort into, like Keepers or Family; \
+                         numbers 1–9 then move files there. Drop them here.",
+                    ),
+            )
+            .into_any_element()
     }
 }
 
