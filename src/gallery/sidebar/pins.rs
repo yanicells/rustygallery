@@ -230,10 +230,24 @@ impl Gallery {
         let ready = self.place(&path) == PlaceState::Ready;
         let name = pin_name(&path);
         let item = |id: &'static str, label: String, enabled: bool| {
-            menu_item(id)
-                .px(px(12.))
-                .when(!enabled, |s| s.opacity(0.4))
-                .child(label)
+            let t = Theme::current();
+            if enabled {
+                menu_item(id).px(px(12.)).child(label)
+            } else {
+                div()
+                    .id(id)
+                    .h(px(30.))
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .px(px(12.))
+                    .rounded(px(6.))
+                    .whitespace_nowrap()
+                    .cursor_default()
+                    .opacity(0.4)
+                    .text_color(rgba(t.tx))
+                    .child(label)
+            }
         };
         let (show, reveal, library, copy, unpin) =
             (path.clone(), path.clone(), path.clone(), path.clone(), path);
@@ -259,7 +273,7 @@ impl Gallery {
                 item("pin-library", "Open as Library".into(), ready).when(ready, |s| {
                     s.on_click(cx.listener(move |this, _, _, cx| {
                         this.browse.menu = None;
-                        if library.is_dir() {
+                        if this.place(&library) == PlaceState::Ready {
                             this.switch_library(library.clone(), cx);
                         }
                     }))
