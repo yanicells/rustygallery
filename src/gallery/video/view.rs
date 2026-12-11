@@ -391,9 +391,6 @@ impl Gallery {
             div()
                 .id(id)
                 .occlude()
-                .absolute()
-                .top_1_2()
-                .mt(px(-22.0))
                 .size(px(44.0))
                 .rounded_full()
                 .bg(rgba(0x14141880))
@@ -412,8 +409,28 @@ impl Gallery {
                 }))
         };
         div()
-            .child(edge("video-prev", Icon::ChevronLeft, -1).left(px(20.0)))
-            .child(edge("video-next", Icon::ChevronRight, 1).right(px(20.0)))
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(20.0))
+                    .flex()
+                    .items_center()
+                    .child(edge("video-prev", Icon::ChevronLeft, -1)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(px(20.0))
+                    .flex()
+                    .items_center()
+                    .child(edge("video-next", Icon::ChevronRight, 1)),
+            )
     }
 
     fn render_video_bar(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
