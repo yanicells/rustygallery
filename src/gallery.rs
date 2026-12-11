@@ -242,6 +242,7 @@ impl Gallery {
         let sort = SortKey::from_pref(&prefs.sort);
         let sort_desc = prefs.sort_desc;
         let sidebar = SidebarState::new(prefs.sidebar_width, prefs.sidebar_hidden);
+        let video = VideoViewState::new(cx.weak_entity(), cx);
         let mut gallery = Self {
             root: folder.clone(),
             folder: folder.clone(),
@@ -264,7 +265,7 @@ impl Gallery {
             anchor: None,
             selected: None,
             viewer: ViewerState::default(),
-            video: VideoViewState::default(),
+            video,
             playback_hidden: false,
             slideshow: false,
             slideshow_gen: 0,
@@ -593,6 +594,7 @@ impl Gallery {
         self.reset_viewer(cx);
         self.selected = None;
         self.stop_slideshow();
+        self.notify_playhead(cx);
         cx.notify();
         true
     }
@@ -1078,6 +1080,7 @@ impl Gallery {
         self.reload_open = ReloadOpen::Explicit;
     }
 
+    #[allow(dead_code)]
     pub(super) fn play_in_system(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.selected.and_then(|i| match self.entries.get(i) {
             Some(Entry::Media(m)) if m.kind == MediaKind::Video => Some(m.path.clone()),

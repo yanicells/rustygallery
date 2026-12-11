@@ -10,18 +10,24 @@ use std::{
 };
 
 use futures::StreamExt;
-use gpui::{Bounds, Context, Pixels, Task, Window};
+use gpui::{AnyView, AppContext, Bounds, Context, Entity, Pixels, Task, WeakEntity, Window};
 
 use crate::media::{
     video::{LayerHost, PlaybackState, VideoPlayer, VideoSnapshot},
     Entry, MediaKind,
 };
-use crate::ui::Theme;
 
 use super::Gallery;
 
+mod chrome;
 mod controls;
+mod playhead;
+pub(in crate::gallery) mod time;
 mod view;
+
+use chrome::Chrome;
+use playhead::Playhead;
+use view::STAGE_BG;
 
 #[derive(Clone, PartialEq, Eq)]
 struct SessionId {
@@ -97,10 +103,14 @@ pub(super) struct VideoViewState {
     volume: f32,
     muted: bool,
     resume: Option<Resume>,
+    /// Separate playhead view so playhead ticks never re-render the gallery.
+    playhead: Entity<Playhead>,
+    chrome: Chrome,
 }
 
-impl Default for VideoViewState {
-    fn default() -> Self {
+impl VideoViewState {
+    pub(super) fn new(gallery: WeakEntity<Gallery>, cx: &mut Context<Gallery>) -> Self {
+        let playhead = cx.new(|_| Playhead::new(gallery));
         Self {
             generation: 0,
             identity: None,
@@ -115,11 +125,20 @@ impl Default for VideoViewState {
             volume: 1.0,
             muted: false,
             resume: None,
+            playhead,
+            chrome: Chrome::default(),
         }
     }
 }
 
 impl Gallery {
+    pub(crate) fn playhead_view(&self) -> AnyView {
+        self.video.playhead.clone().into()
+    }
+
+    pub(super) fn notify_playhead(&self, cx: &mut Context<Self>) {
+        self.video.playhead.update(cx, |_, cx| cx.notify());
+    }
     pub(super) fn selected_video_path(&self) -> Option<PathBuf> {
         self.selected.and_then(|i| match self.entries.get(i) {
             Some(Entry::Media(item)) if item.kind == MediaKind::Video => Some(item.path.clone()),
@@ -199,6 +218,7 @@ impl Gallery {
         self.playback_hidden = true;
         self.stop_slideshow();
         self.close_video(VideoClose::Suspend);
+        self.notify_playhead(cx);
         cx.notify();
     }
 
@@ -207,6 +227,8 @@ impl Gallery {
     pub(crate) fn pause_video(&mut self, cx: &mut Context<Self>) {
         if let Some(player) = self.video.player.as_mut() {
             player.pause();
+            self.wake_chrome(cx);
+            self.notify_playhead(cx);
             cx.notify();
         }
     }
@@ -252,14 +274,18 @@ impl Gallery {
             Ok(mut player) => {
                 player.set_volume(self.video.volume);
                 player.set_muted(self.video.muted);
-                // Both are queued until the player is ready.
+                // Both are queued until the player is ready. Autoplay by default
+                // unless a suspend explicitly parked the clip paused.
+                let autoplay = resume.as_ref().is_none_or(|r| r.playing);
                 if let Some(resume) = resume {
                     player.seek(resume.position);
-                    if resume.playing {
-                        player.play();
-                    }
+                }
+                if autoplay {
+                    player.play();
                 }
                 self.video.player = Some(player);
+                self.video.chrome.reset_visible();
+                self.arm_chrome_timer(cx);
                 // The stage hides the grid that normally drives thumb demand.
                 if let Some(index) = self.selected {
                     let strip = self.filmstrip_indices(index);
@@ -268,6 +294,7 @@ impl Gallery {
             }
             Err(error) => {
                 self.video.error = Some(error);
+                self.notify_playhead(cx);
                 return;
             }
         }
@@ -290,6 +317,7 @@ impl Gallery {
                 }
             }
         }));
+        self.notify_playhead(cx);
         cx.notify();
     }
 
@@ -298,12 +326,17 @@ impl Gallery {
             return;
         };
         let before = player.snapshot().clone();
-        let changed =
-            player.poll() && needs_render(&self.video.rendered, &before, player.snapshot());
+        let polled = player.poll();
+        let need = if polled {
+            render_need(&self.video.rendered, &before, player.snapshot())
+        } else {
+            RenderNeed::None
+        };
         if player.snapshot().state == PlaybackState::Failed {
             // The stage falls back to a message; nothing may show through it.
             self.video.layer = None;
         }
+        let mut stage_notify = false;
         if !self.video.first_frame && player.snapshot().state != PlaybackState::Loading {
             let wait = *self.video.first_frame_wait.get_or_insert_with(Instant::now);
             let shown = self
@@ -313,13 +346,36 @@ impl Gallery {
                 .is_some_and(LayerHost::is_ready_for_display);
             if shown || wait.elapsed() >= FIRST_FRAME_WAIT {
                 self.video.first_frame = true;
-                cx.notify();
+                stage_notify = true;
             }
         }
-        // A render restarts the vsync loop when playback starts moving again.
-        if changed || (player.needs_frames() && !self.video.frames_running) {
-            self.video.rendered = player.snapshot().clone();
-            cx.notify();
+        let restart_frames = player.needs_frames() && !self.video.frames_running;
+        match need {
+            RenderNeed::Stage => {
+                self.video.rendered = player.snapshot().clone();
+                if matches!(
+                    self.video.rendered.state,
+                    PlaybackState::Paused | PlaybackState::Ended
+                ) {
+                    self.wake_chrome(cx);
+                }
+                self.notify_playhead(cx);
+                cx.notify();
+            }
+            RenderNeed::Playhead => {
+                self.video.rendered = player.snapshot().clone();
+                self.notify_playhead(cx);
+                if stage_notify || restart_frames {
+                    cx.notify();
+                }
+            }
+            RenderNeed::None => {
+                if stage_notify || restart_frames {
+                    self.video.rendered = player.snapshot().clone();
+                    self.notify_playhead(cx);
+                    cx.notify();
+                }
+            }
         }
     }
 
@@ -348,7 +404,7 @@ impl Gallery {
             }
         }
         if let Some(layer) = &self.video.layer {
-            layer.sync(bounds, window.scale_factor(), Theme::current().lightbox);
+            layer.sync(bounds, window.scale_factor(), STAGE_BG);
         }
         if !self.video.frames_running && self.video_wants_frames() {
             if let Some(identity) = self.video.identity.clone() {
@@ -390,32 +446,48 @@ impl Gallery {
     }
 }
 
-/// Whether a poll that moved the snapshot from `before` to `after` needs a
-/// re-render, given the snapshot the last poll-driven render showed.
+/// Which view(s) a snapshot transition needs to re-render.
 ///
-/// Any change besides the playhead counts, measured against both: commands
-/// render their own intermediate states (a seek shows Paused, say), so a poll
-/// returning to the last polled state must still render. Re-rendering the
-/// whole view every vsync costs several times what playback itself does, so
-/// the playhead only triggers one when it moves about a pixel on the timeline
-/// (at most ~30 times a second) or the clock label ticks.
-fn needs_render(rendered: &VideoSnapshot, before: &VideoSnapshot, after: &VideoSnapshot) -> bool {
+/// Any change besides playhead/buffered requires the full stage (play/pause
+/// icon, duration subtitle, ended/error state). Playhead-only ticks notify
+/// only `Playhead`, so `Gallery` never re-renders while a clip plays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RenderNeed {
+    None,
+    Playhead,
+    Stage,
+}
+
+fn render_need(
+    rendered: &VideoSnapshot,
+    before: &VideoSnapshot,
+    after: &VideoSnapshot,
+) -> RenderNeed {
     const TIMELINE_STEPS: f64 = 1000.0;
     // At most ~30 playhead renders per second at 1x, even on short clips.
     const MIN_STEP: f64 = 1.0 / 30.0;
-    let differs = |shown: &VideoSnapshot| {
+    let stage_differs = |shown: &VideoSnapshot| {
         VideoSnapshot {
             position: after.position,
+            buffered: after.buffered,
             ..shown.clone()
         } != *after
     };
+    if stage_differs(rendered) || stage_differs(before) {
+        return RenderNeed::Stage;
+    }
     let step = after
         .duration
         .map_or(0.0, |d| d / TIMELINE_STEPS)
         .max(MIN_STEP);
     let moved = (after.position - rendered.position).abs() >= step
-        || after.position.floor() != rendered.position.floor();
-    differs(rendered) || differs(before) || moved
+        || after.position.floor() != rendered.position.floor()
+        || after.buffered != rendered.buffered;
+    if moved {
+        RenderNeed::Playhead
+    } else {
+        RenderNeed::None
+    }
 }
 
 pub(super) fn opens_inline(kind: MediaKind, video_inline: bool) -> bool {
@@ -429,8 +501,8 @@ pub(super) fn slideshow_eligible(entry: &Entry) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        kept_position, needs_render, opens_inline, slideshow_eligible, Resume, SessionId,
-        VideoClose,
+        kept_position, opens_inline, render_need, slideshow_eligible, RenderNeed, Resume,
+        SessionId, VideoClose,
     };
     use crate::media::{
         video::{PlaybackState, VideoSnapshot},
@@ -444,24 +516,34 @@ mod tests {
             duration: Some(100.0),
             ..Default::default()
         };
-        let changed = |rendered: &VideoSnapshot, after: &VideoSnapshot| {
-            needs_render(rendered, rendered, after)
+        let need = |rendered: &VideoSnapshot, after: &VideoSnapshot| {
+            render_need(rendered, rendered, after)
         };
         // 100 s over 1000 steps: 100 ms is the smallest visible move.
-        assert!(!changed(&at(10.0), &at(10.05)));
-        assert!(changed(&at(10.0), &at(10.15)));
-        assert!(changed(&at(10.99), &at(11.0)), "clock label ticks");
+        assert_eq!(need(&at(10.0), &at(10.05)), RenderNeed::None);
+        assert_eq!(need(&at(10.0), &at(10.15)), RenderNeed::Playhead);
+        assert_eq!(
+            need(&at(10.99), &at(11.0)),
+            RenderNeed::Playhead,
+            "clock label ticks"
+        );
         let playing = VideoSnapshot {
             state: PlaybackState::Playing,
             ..at(10.0)
         };
-        assert!(changed(&at(10.0), &playing));
+        assert_eq!(need(&at(10.0), &playing), RenderNeed::Stage);
         let short = |position| VideoSnapshot {
             duration: Some(5.0),
             ..at(position)
         };
-        assert!(!changed(&short(1.0), &short(1.0 + 1.0 / 60.0)));
-        assert!(changed(&short(1.0), &short(1.0 + 1.0 / 30.0)));
+        assert_eq!(
+            need(&short(1.0), &short(1.0 + 1.0 / 60.0)),
+            RenderNeed::None
+        );
+        assert_eq!(
+            need(&short(1.0), &short(1.0 + 1.0 / 30.0)),
+            RenderNeed::Playhead
+        );
     }
 
     #[test]
@@ -478,8 +560,8 @@ mod tests {
             state: PlaybackState::Paused,
             ..ended.clone()
         };
-        assert!(needs_render(&ended, &seeking, &ended));
-        assert!(!needs_render(&ended, &ended, &ended));
+        assert_eq!(render_need(&ended, &seeking, &ended), RenderNeed::Stage);
+        assert_eq!(render_need(&ended, &ended, &ended), RenderNeed::None);
     }
 
     #[test]

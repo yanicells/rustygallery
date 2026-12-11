@@ -35,6 +35,15 @@ impl Gallery {
         format!("{} / {}", pos + 1, imgs.len())
     }
 
+    /// "5 of 32": the Stage subtitle and status-pill format (D10).
+    pub(super) fn stage_position(&self, current: usize) -> String {
+        let imgs = self.visible_image_indices();
+        let Some(pos) = imgs.iter().position(|&i| i == current) else {
+            return String::new();
+        };
+        format!("{} of {}", pos + 1, imgs.len())
+    }
+
     pub(super) fn filmstrip_indices(&self, current: usize) -> Vec<usize> {
         let imgs = self.visible_image_indices();
         let Some(pos) = imgs.iter().position(|&i| i == current) else {

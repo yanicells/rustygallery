@@ -1,17 +1,69 @@
-use std::{cell::Cell, rc::Rc};
+//! The Stage for video: full-window black, the native layer underneath, and
+//! GPUI chrome floating above it in two scrims (spec §3 Stage, §7).
 
 use gpui::{
-    canvas, div, prelude::*, px, relative, rgb, AnyElement, Bounds, Context, DispatchPhase, Entity,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Window,
+    canvas, div, img, linear_color_stop, linear_gradient, prelude::*, px, rgba, AnyElement,
+    Context, DispatchPhase, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit,
+    SharedString, Window,
 };
 
 use crate::media::{
-    video::{PlaybackState, VideoPlayer, VideoSnapshot},
+    video::{PlaybackState, VideoPlayer},
     MediaItem,
 };
-use crate::ui::{btn, seg, seg_disabled, segmented, Theme};
+use crate::ui::{icon, text_tooltip, Icon, STAR};
 
 use super::super::{Gallery, RenameFocused, ToggleFullscreen, ToggleStar};
+use super::chrome;
+use super::playhead::{with_tabular, BAR_BOTTOM, BAR_H, PLAY_W, SIDE};
+use super::time;
+
+/// The stage is black in every theme (D28).
+pub(super) const STAGE_BG: u32 = 0x000000;
+const TOP_H: f32 = 56.0;
+const TOP_SCRIM_H: f32 = 120.0;
+const BOTTOM_SCRIM_H: f32 = 200.0;
+/// Pointer within this distance of the bottom counts as over the bar.
+const BOTTOM_CHROME_H: f32 = BAR_BOTTOM + BAR_H + 34.0;
+const ICON_BTN: f32 = 34.0;
+
+pub(super) fn white(alpha: f32) -> Hsla {
+    gpui::white().opacity(alpha)
+}
+
+pub(super) fn black(alpha: f32) -> Hsla {
+    gpui::black().opacity(alpha)
+}
+
+/// A square icon button with a fixed size, so it never shifts the bar.
+pub(super) fn stage_icon_button(
+    id: &'static str,
+    glyph: Icon,
+    on: bool,
+    tint: Hsla,
+    tooltip: &'static str,
+    cx: &Context<Gallery>,
+    action: impl Fn(&mut Gallery, &mut Window, &mut Context<Gallery>) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .size(px(ICON_BTN))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.0))
+        .cursor_pointer()
+        .when(on, |s| s.bg(white(0.16)))
+        .hover(|s| s.bg(white(0.12)))
+        .child(icon(glyph, 18.0, tint))
+        .tooltip(text_tooltip(tooltip))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            action(this, window, cx);
+        }))
+}
 
 impl Gallery {
     pub(in crate::gallery) fn render_video(
@@ -21,45 +73,17 @@ impl Gallery {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let t = Theme::current();
         let player = self.video.player.as_ref();
-        let snapshot = player.map(|player| player.snapshot());
+        let snapshot = player.map(VideoPlayer::snapshot);
         let error = self
             .video
             .error
             .as_ref()
             .or_else(|| snapshot.and_then(|s| s.error.as_ref()));
-        let state = snapshot.map(|s| &s.state);
-        let failed = error.is_some() || matches!(state, Some(PlaybackState::Failed));
-        let status = if failed {
-            "Unavailable"
-        } else {
-            state_label(state)
-        };
-        // A live player shows through a transparent stage; everything GPUI
-        // paints around it carries its own background instead.
+        // A live player shows through a transparent stage.
         let transparent = self.video_layer_wanted();
-        let message = if failed {
-            "Cannot play this video in the gallery. Try the system player."
-        } else {
-            "Paused. Press Play to reopen this video."
-        };
-        let strip = self.filmstrip_indices(index);
-        let lightbox = rgb(t.lightbox);
-        let centered = || {
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_sm()
-                .text_color(rgb(t.text_muted))
-        };
-
-        let header = div()
-            .bg(lightbox)
-            .child(self.render_video_header(index, item, status, window, cx));
+        let entity = cx.entity();
         let body = if transparent {
-            let entity = cx.entity();
             canvas(
                 move |bounds, window, cx| {
                     entity.update(cx, |this, cx| this.sync_video_stage(bounds, window, cx))
@@ -69,470 +93,384 @@ impl Gallery {
             .size_full()
             .into_any_element()
         } else {
-            centered().size_full().child(message).into_any_element()
-        };
-        let loading = (transparent && !self.video.first_frame)
-            .then(|| centered().absolute().inset_0().child("Loading video…"));
-        let error_note = error.map(|error| {
+            let message = if error.is_some() {
+                "This video can't play here."
+            } else {
+                "Paused. Press Space to play."
+            };
             div()
-                .absolute()
-                .bottom_4()
-                .left_4()
-                .right_4()
-                .p_3()
-                .rounded_md()
-                .bg(rgb(t.surface))
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
                 .text_sm()
-                .child(error.clone())
-        });
-        let stage = div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .relative()
-            .overflow_hidden()
-            .child(body)
-            .children(loading)
-            .children(error_note);
-        let controls = div()
-            .bg(lightbox)
-            .child(self.render_video_controls(snapshot, failed, cx));
-        let filmstrip = div()
-            .bg(lightbox)
-            .child(self.render_filmstrip(index, &strip, cx));
-        let hints = div()
-            .px_4()
-            .py_2()
-            .bg(lightbox)
-            .text_xs()
-            .text_color(rgb(t.text_dim))
-            .child("Space play/pause  ·  ← → seek 5 s  ·  M mute  ·  Esc back");
+                .text_color(white(0.65))
+                .child(message)
+                .children(error.map(|e| div().text_xs().text_color(white(0.45)).child(e.clone())))
+                .into_any_element()
+        };
+        // Until the layer shows a frame, the grid's poster stands in for it.
+        let poster = (transparent && !self.video.first_frame)
+            .then(|| self.thumbs.get(&item.path).cloned())
+            .flatten()
+            .map(|thumb| {
+                img(thumb)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Contain)
+            });
+        let chrome = self
+            .video
+            .chrome
+            .drawn()
+            .then(|| self.render_video_chrome(index, item, window, cx));
 
         div()
-            .id("video-lightbox")
+            .id("video-stage")
             .absolute()
             .inset_0()
-            .occlude()
-            .flex()
-            .flex_col()
-            .when(!transparent, |s| s.bg(lightbox))
+            .overflow_hidden()
+            .when(!transparent, |s| s.bg(gpui::rgb(STAGE_BG)))
             .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-            .child(header)
-            .child(stage)
-            .child(controls)
-            .child(filmstrip)
-            .child(hints)
+            .child(body)
+            .children(poster)
+            .child(self.render_media_hits(cx))
+            .children(chrome)
             .into_any_element()
     }
 
-    fn render_video_header(
+    /// The click target over the media: a single click toggles playback at once,
+    /// a double-click reverts that toggle and enters fullscreen (§7). A window-
+    /// level listener wakes the chrome on pointer movement over the stage.
+    fn render_media_hits(&self, cx: &Context<Self>) -> impl IntoElement {
+        let entity = cx.entity();
+        div()
+            .id("video-media")
+            .absolute()
+            .inset_0()
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |area, _, window, _| {
+                        let entity = entity.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                            if phase != DispatchPhase::Bubble {
+                                return;
+                            }
+                            let y = f32::from(event.position.y - area.origin.y);
+                            let height = f32::from(area.size.height);
+                            entity.update(cx, |this, cx| {
+                                if !this.video_stage_up() {
+                                    return;
+                                }
+                                this.set_pointer_over_chrome(
+                                    y < TOP_H || y > height - BOTTOM_CHROME_H,
+                                );
+                                this.wake_chrome(cx);
+                            });
+                        });
+                    },
+                )
+                .size_full(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(
+                    |this, event: &MouseDownEvent, window, cx| match event.click_count {
+                        1 => this.toggle_video_playback(cx),
+                        2 => {
+                            this.toggle_video_playback(cx);
+                            this.toggle_fullscreen(&ToggleFullscreen, window, cx);
+                        }
+                        _ => {}
+                    },
+                ),
+            )
+    }
+
+    fn render_video_chrome(
         &self,
         index: usize,
         item: &MediaItem,
-        status: &str,
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let t = Theme::current();
+        let top_scrim = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(TOP_SCRIM_H))
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(black(0.62), 0.),
+                linear_color_stop(black(0.0), 1.),
+            ));
+        let bottom_scrim = div()
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .h(px(BOTTOM_SCRIM_H))
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(black(0.0), 0.),
+                linear_color_stop(black(0.84), 1.),
+            ));
+        let layer = div()
+            .absolute()
+            .inset_0()
+            .child(top_scrim)
+            .child(bottom_scrim)
+            .child(self.render_video_top(index, item, window, cx))
+            .child(self.render_video_edges(cx))
+            .child(self.render_video_bar(window, cx));
+        chrome::fade(layer, "video-chrome", &self.video.chrome)
+    }
+
+    fn render_video_top(
+        &self,
+        index: usize,
+        item: &MediaItem,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let starred = self.is_favorite(&item.path);
         let fullscreen = window.is_fullscreen();
+        let left_inset = if fullscreen { 14.0 } else { 80.0 };
+        let back: SharedString = self
+            .folder
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Back".into())
+            .into();
         div()
+            .id("video-top")
+            .occlude()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(TOP_H))
+            .pl(px(left_inset))
+            .pr(px(14.0))
             .flex()
             .items_center()
-            .justify_between()
-            .flex_wrap()
-            .px_4()
-            .py_2()
-            .gap_x_3()
-            .gap_y_2()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
-                    .min_w_0()
-                    .flex_1()
+                    .id("video-back")
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap(px(2.0))
+                    .h(px(28.0))
+                    .pl(px(6.0))
+                    .pr(px(11.0))
+                    .rounded(px(8.0))
+                    .bg(white(0.14))
+                    .border_1()
+                    .border_color(white(0.1))
+                    .text_size(px(13.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(white(1.0))
+                    .whitespace_nowrap()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(white(0.22)))
+                    .child(icon(Icon::ChevronLeft, 15.0, white(1.0)))
+                    .child(back)
+                    .tooltip(text_tooltip("Back to grid (Esc)"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.close_stage(cx);
+                    })),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(180.0))
+                    .right(px(180.0))
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .overflow_hidden()
                     .child(
                         div()
                             .id("video-name")
-                            .text_sm()
-                            .text_color(rgb(t.accent_soft))
-                            .overflow_hidden()
+                            .text_size(px(13.5))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(white(0.96))
                             .whitespace_nowrap()
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
                                 this.rename_focused(&RenameFocused, window, cx);
                             }))
                             .child(item.name.clone()),
                     )
                     .child(
                         div()
-                            .flex_shrink_0()
-                            .text_sm()
-                            .text_color(rgb(t.text_dim))
+                            .mt(px(2.0))
+                            .text_size(px(11.0))
+                            .map(with_tabular)
+                            .text_color(white(0.65))
                             .whitespace_nowrap()
-                            .child(format!("{}  ·  {status}", self.media_position(index))),
+                            .child(self.video_subtitle(index)),
                     ),
             )
             .child(
                 div()
+                    .ml_auto()
                     .flex()
-                    .flex_wrap()
                     .items_center()
-                    .gap_2()
-                    .child(segmented().child(seg(
+                    .gap(px(2.0))
+                    .child(stage_icon_button(
                         "video-star",
-                        if starred { "★ Starred" } else { "☆ Star" },
-                        starred,
-                        cx,
-                        |this, _, window, cx| this.toggle_star(&ToggleStar, window, cx),
-                    )))
-                    .child(
-                        segmented()
-                            .child(seg(
-                                "video-external",
-                                "Open in system player",
-                                false,
-                                cx,
-                                |this, _, window, cx| this.play_in_system(window, cx),
-                            ))
-                            .child(seg(
-                                "video-fullscreen",
-                                if fullscreen {
-                                    "Exit full screen"
-                                } else {
-                                    "Full screen"
-                                },
-                                fullscreen,
-                                cx,
-                                |this, _, window, cx| {
-                                    this.toggle_fullscreen(&ToggleFullscreen, window, cx)
-                                },
-                            )),
-                    )
-                    .child(segmented().child(seg(
-                        "video-close",
-                        "Close",
+                        if starred { Icon::StarFill } else { Icon::Star },
                         false,
-                        cx,
-                        |this, _, _, cx| {
-                            this.close_stage(cx);
+                        if starred {
+                            rgba(STAR).into()
+                        } else {
+                            white(0.92)
                         },
-                    ))),
+                        "Star (⌘⇧S)",
+                        cx,
+                        |this, window, cx| this.toggle_star(&ToggleStar, window, cx),
+                    )),
             )
     }
 
-    fn render_video_controls(
-        &self,
-        snapshot: Option<&VideoSnapshot>,
-        failed: bool,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let t = Theme::current();
-        let state = snapshot.map(|s| &s.state);
-        let position = snapshot.map_or(0.0, |s| s.position);
-        let duration = snapshot
-            .and_then(|s| s.duration)
-            .filter(|d| d.is_finite() && *d > 0.0);
-        let volume = self.video.volume;
-        let muted = self.video.muted;
-        let playing = self
+    /// "5 of 32 · 3:08".
+    fn video_subtitle(&self, index: usize) -> String {
+        let mut parts = vec![self.stage_position(index)];
+        if let Some(duration) = self
             .video
             .player
             .as_ref()
-            .is_some_and(VideoPlayer::wants_playback);
-        let play_label = if failed {
-            "Retry"
-        } else if playing {
-            "Pause"
-        } else if matches!(state, Some(PlaybackState::Ended)) {
-            "Replay"
-        } else {
-            "Play"
-        };
-        let can_seek = snapshot.is_some() && !failed && duration.is_some();
-        div()
-            .px_4()
-            .py_2()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(self.render_video_seek(position, duration, can_seek, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_2()
-                            .child(segmented().child(seg(
-                                "video-prev",
-                                "← Prev",
-                                false,
-                                cx,
-                                |this, _, _, cx| this.step_image(-1, cx),
-                            )))
-                            .child(btn(
-                                "video-play",
-                                play_label,
-                                playing,
-                                true,
-                                cx,
-                                |this, _, _, cx| this.toggle_video_playback(cx),
-                            ))
-                            .child(segmented().child(seg(
-                                "video-next",
-                                "Next →",
-                                false,
-                                cx,
-                                |this, _, _, cx| this.step_image(1, cx),
-                            )))
-                            .child(
-                                segmented()
-                                    .child(self.video_seek_button(
-                                        "video-back",
-                                        "−5s",
-                                        -5.0,
-                                        can_seek,
-                                        cx,
-                                    ))
-                                    .child(self.video_seek_button(
-                                        "video-forward",
-                                        "+5s",
-                                        5.0,
-                                        can_seek,
-                                        cx,
-                                    )),
-                            )
-                            .child(div().text_sm().text_color(rgb(t.text_muted)).child(format!(
-                                "{} / {}",
-                                time_label(Some(position)),
-                                time_label(duration)
-                            ))),
-                    )
-                    .child(
-                        segmented()
-                            .child(seg(
-                                "video-mute",
-                                if muted { "Unmute" } else { "Mute" },
-                                muted,
-                                cx,
-                                |this, _, _, cx| this.toggle_video_mute(cx),
-                            ))
-                            .child(seg(
-                                "video-volume-down",
-                                "−",
-                                false,
-                                cx,
-                                |this, _, _, cx| this.change_video_volume(-0.05, cx),
-                            ))
-                            .child(
-                                div()
-                                    .w(px(40.))
-                                    .flex()
-                                    .justify_center()
-                                    .text_xs()
-                                    .text_color(rgb(t.text_muted))
-                                    .child(format!("{:.0}%", volume * 100.0)),
-                            )
-                            .child(seg("video-volume-up", "+", false, cx, |this, _, _, cx| {
-                                this.change_video_volume(0.05, cx)
-                            })),
-                    ),
-            )
-    }
-
-    fn video_seek_button(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        delta: f64,
-        enabled: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        if enabled {
-            seg(id, label, false, cx, move |this, _, _, cx| {
-                this.seek_video_by(delta, cx)
-            })
-            .into_any_element()
-        } else {
-            seg_disabled(id, label).into_any_element()
+            .and_then(|p| p.snapshot().duration)
+            .and_then(time::duration_label)
+        {
+            parts.push(duration);
         }
+        parts.retain(|p| !p.is_empty());
+        parts.join(" · ")
     }
 
-    /// Use the actual painted bounds so a click seeks correctly after window resizing.
-    /// A press starts the scrub; after that the drag follows the pointer at
-    /// window level, so it keeps tracking (and clamps) off the 20 px bar and
-    /// any release ends it.
-    fn render_video_seek(
-        &self,
-        position: f64,
-        duration: Option<f64>,
-        enabled: bool,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let t = Theme::current();
-        let bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
-        let painted_bounds = bounds.clone();
-        let identity = self.video.identity.clone();
-        let entity = cx.entity();
-        div()
-            .id("video-seek")
-            .h(px(20.0))
-            .w_full()
-            .relative()
-            .when(enabled, |s| s.cursor_pointer())
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(px(8.0))
-                    .h(px(4.0))
-                    .rounded_md()
-                    .bg(rgb(t.btn_active)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(px(8.0))
-                    .h(px(4.0))
-                    .w(relative(timeline_fraction(position, duration)))
-                    .rounded_md()
-                    .bg(rgb(t.accent)),
-            )
-            .child(
-                canvas(
-                    move |area, _, _| painted_bounds.set(Some(area)),
-                    move |area, _, window, _| follow_scrub(entity, area, window),
-                )
+    fn render_video_edges(&self, cx: &Context<Self>) -> impl IntoElement {
+        let edge = |id: &'static str, glyph: Icon, step: isize| {
+            div()
+                .id(id)
+                .occlude()
                 .absolute()
-                .inset_0(),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                .top_1_2()
+                .mt(px(-22.0))
+                .size(px(44.0))
+                .rounded_full()
+                .bg(rgba(0x14141880))
+                .border_1()
+                .border_color(white(0.14))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|s| s.bg(rgba(0x141418c0)))
+                .child(icon(glyph, 20.0, white(1.0)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    if !enabled
-                        || !identity
-                            .as_ref()
-                            .is_some_and(|id| this.video_session_current(id))
-                    {
-                        return;
-                    }
-                    if let Some(fraction) = seek_fraction(bounds.get(), event.position.x) {
-                        this.scrub_video(fraction, cx);
-                    }
-                }),
+                    this.step_image(step, cx);
+                }))
+        };
+        div()
+            .child(edge("video-prev", Icon::ChevronLeft, -1).left(px(20.0)))
+            .child(edge("video-next", Icon::ChevronRight, 1).right(px(20.0)))
+    }
+
+    fn render_video_bar(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let player = self.video.player.as_ref();
+        let state = player.map(|p| p.snapshot().state);
+        let playing = player.is_some_and(VideoPlayer::wants_playback);
+        let (glyph, tip) = if playing {
+            (Icon::Pause, "Pause (Space)")
+        } else if state == Some(PlaybackState::Ended) {
+            (Icon::Replay, "Replay (Space)")
+        } else {
+            (Icon::Play, "Play (Space)")
+        };
+        let fullscreen = window.is_fullscreen();
+        div()
+            .id("video-bar")
+            .occlude()
+            .absolute()
+            .left(px(SIDE))
+            .right(px(SIDE))
+            .bottom(px(BAR_BOTTOM))
+            .h(px(BAR_H))
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .id("video-play")
+                    .size(px(PLAY_W))
+                    .flex_none()
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(white(0.12)))
+                    .child(icon(glyph, 20.0, white(1.0)))
+                    .tooltip(text_tooltip(tip))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_video_playback(cx);
+                    })),
             )
+            // Clock sits in this left slot, rendered by `Playhead`.
+            .child(div().flex_1())
+            .child(self.render_video_volume(cx))
+            .child(div().w(px(1.0)).h(px(18.0)).mx(px(6.0)).bg(white(0.2)))
+            .child(stage_icon_button(
+                "video-fullscreen",
+                if fullscreen {
+                    Icon::ExitFullscreen
+                } else {
+                    Icon::Fullscreen
+                },
+                false,
+                white(0.92),
+                if fullscreen {
+                    "Exit Full Screen (F)"
+                } else {
+                    "Full Screen (F)"
+                },
+                cx,
+                |this, window, cx| this.toggle_fullscreen(&ToggleFullscreen, window, cx),
+            ))
     }
-}
 
-/// Window-wide listeners for an active scrub, registered on every paint of
-/// the bar. Capture phase so no element can swallow the events. A move with
-/// the button already up means the release was lost (e.g. Cmd-Tab mid-drag).
-fn follow_scrub(entity: Entity<Gallery>, area: Bounds<Pixels>, window: &mut Window) {
-    let move_entity = entity.clone();
-    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-        if phase != DispatchPhase::Capture {
-            return;
-        }
-        move_entity.update(cx, |this, cx| {
-            if !this.video.player.as_ref().is_some_and(|p| p.is_scrubbing()) {
-                return;
-            }
-            if event.pressed_button != Some(MouseButton::Left) {
-                this.end_video_scrub(cx);
-            } else if let Some(fraction) = seek_fraction(Some(area), event.position.x) {
-                this.scrub_video(fraction, cx);
-            }
-        });
-    });
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-        if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-            entity.update(cx, |this, cx| this.end_video_scrub(cx));
-        }
-    });
-}
-
-/// Where `x` falls along the painted bar, as a fraction of its width.
-fn seek_fraction(area: Option<Bounds<Pixels>>, x: Pixels) -> Option<f64> {
-    let area = area?;
-    click_fraction((x - area.origin.x).into(), area.size.width.into())
-}
-
-fn state_label(state: Option<&PlaybackState>) -> &'static str {
-    match state {
-        Some(PlaybackState::Loading) => "Loading",
-        Some(PlaybackState::Playing) => "Playing",
-        Some(PlaybackState::Waiting) => "Waiting",
-        Some(PlaybackState::Ended) => "Ended",
-        Some(PlaybackState::Failed) => "Unavailable",
-        Some(PlaybackState::Paused) | None => "Paused",
-    }
-}
-
-fn timeline_fraction(position: f64, duration: Option<f64>) -> f32 {
-    match duration {
-        Some(duration) if duration.is_finite() && duration > 0.0 && position.is_finite() => {
-            (position / duration).clamp(0.0, 1.0) as f32
-        }
-        _ => 0.0,
-    }
-}
-
-fn click_fraction(offset: f32, width: f32) -> Option<f64> {
-    (offset.is_finite() && width.is_finite() && width > 0.0)
-        .then(|| f64::from((offset / width).clamp(0.0, 1.0)))
-}
-
-fn time_label(seconds: Option<f64>) -> String {
-    let Some(seconds) = seconds.filter(|s| s.is_finite() && *s >= 0.0) else {
-        return "--:--".into();
-    };
-    let seconds = seconds as u64;
-    if seconds >= 3600 {
-        format!(
-            "{}:{:02}:{:02}",
-            seconds / 3600,
-            seconds / 60 % 60,
-            seconds % 60
+    fn render_video_volume(&self, cx: &Context<Self>) -> impl IntoElement {
+        let muted = self.video.muted || self.video.volume <= 0.0;
+        stage_icon_button(
+            "video-mute",
+            if muted {
+                Icon::VolumeMuted
+            } else {
+                Icon::Volume
+            },
+            false,
+            white(0.92),
+            "Mute (M)",
+            cx,
+            |this, _, cx| this.toggle_video_mute(cx),
         )
-    } else {
-        format!("{}:{:02}", seconds / 60, seconds % 60)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use gpui::{point, px, size, Bounds};
-
-    use super::{click_fraction, seek_fraction, timeline_fraction};
-
-    #[test]
-    fn timeline_uses_actual_width_and_clamps_clicks_and_playhead() {
-        assert_eq!(click_fraction(150.0, 300.0), Some(0.5));
-        assert_eq!(click_fraction(150.0, 600.0), Some(0.25));
-        assert_eq!(click_fraction(-5.0, 300.0), Some(0.0));
-        assert_eq!(click_fraction(350.0, 300.0), Some(1.0));
-        assert_eq!(click_fraction(0.0, 0.0), None);
-        assert_eq!(timeline_fraction(12.0, Some(10.0)), 1.0);
-        assert_eq!(timeline_fraction(5.0, None), 0.0);
-    }
-
-    #[test]
-    fn drag_past_either_end_of_the_bar_clamps_to_start_and_end() {
-        let bar = Some(Bounds::new(point(px(16.), px(0.)), size(px(200.), px(20.))));
-        assert_eq!(seek_fraction(bar, px(116.)), Some(0.5));
-        assert_eq!(seek_fraction(bar, px(-40.)), Some(0.0));
-        assert_eq!(seek_fraction(bar, px(900.)), Some(1.0));
-        assert_eq!(seek_fraction(None, px(50.)), None);
     }
 }

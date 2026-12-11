@@ -11,9 +11,9 @@ use objc2_app_kit::{NSView, NSWindowDidMiniaturizeNotification};
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSOperationQueue};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use crate::gallery::Gallery;
+use super::shell::{update_gallery, Shell};
 
-pub(crate) fn install(handle: WindowHandle<Gallery>, cx: &mut App) {
+pub(crate) fn install(handle: WindowHandle<Shell>, cx: &mut App) {
     if MainThreadMarker::new().is_none() {
         return;
     }
@@ -44,7 +44,8 @@ pub(crate) fn install(handle: WindowHandle<Gallery>, cx: &mut App) {
     }
     cx.spawn(async move |cx| {
         while minimized.next().await.is_some() {
-            let _ = handle.update(cx, |gallery, _, cx| gallery.pause_video(cx));
+            let _ = cx
+                .update(|cx| update_gallery(handle, cx, |gallery, _, cx| gallery.pause_video(cx)));
         }
     })
     .detach();

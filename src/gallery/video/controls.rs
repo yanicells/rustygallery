@@ -31,6 +31,8 @@ impl Gallery {
         if let Some(player) = self.video.player.as_mut() {
             player.toggle_playback();
         }
+        self.wake_chrome(cx);
+        self.notify_playhead(cx);
         cx.notify();
     }
 
@@ -40,6 +42,7 @@ impl Gallery {
         }
         if let Some(player) = self.video.player.as_mut() {
             player.seek(seconds);
+            self.notify_playhead(cx);
             cx.notify();
         }
     }
@@ -52,7 +55,7 @@ impl Gallery {
         if let Some(player) = self.video.player.as_mut() {
             if let Some(duration) = player.snapshot().duration {
                 player.scrub(duration * fraction);
-                cx.notify();
+                self.notify_playhead(cx);
             }
         }
     }
@@ -60,6 +63,7 @@ impl Gallery {
     pub(super) fn end_video_scrub(&mut self, cx: &mut Context<Self>) {
         if let Some(player) = self.video.player.as_mut().filter(|p| p.is_scrubbing()) {
             player.end_scrub();
+            self.notify_playhead(cx);
             cx.notify();
         }
     }

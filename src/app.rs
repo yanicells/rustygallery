@@ -15,12 +15,14 @@ use crate::gallery::{
     ViewFit,
 };
 use crate::prefs::Prefs;
+use shell::Shell;
 
 #[cfg(target_os = "macos")]
 mod fullscreen;
 mod keys;
 #[cfg(target_os = "macos")]
 mod minimize;
+mod shell;
 #[cfg(target_os = "macos")]
 mod tray;
 
@@ -40,6 +42,12 @@ pub(crate) fn full_keyboard_access() -> bool {
         return objc2_app_kit::NSApplication::sharedApplication(mtm).isFullKeyboardAccessEnabled();
     }
     false
+}
+
+/// Hides the pointer until it next moves, as video players do when chrome fades.
+pub(crate) fn hide_cursor_until_moved() {
+    #[cfg(target_os = "macos")]
+    objc2_app_kit::NSCursor::setHiddenUntilMouseMoves(true);
 }
 
 pub fn resolve_folder() -> PathBuf {
@@ -188,7 +196,8 @@ pub fn start(folder: PathBuf, cx: &mut App) {
             |window, cx| {
                 #[cfg(target_os = "macos")]
                 fullscreen::enable(window);
-                cx.new(|cx| Gallery::new(folder.clone(), window, cx))
+                let gallery = cx.new(|cx| Gallery::new(folder.clone(), window, cx));
+                cx.new(|cx| Shell::new(gallery, cx))
             },
         )
         .unwrap();
