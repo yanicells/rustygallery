@@ -127,7 +127,10 @@ const GROUPS: &[ShortcutGroup] = &[
             },
             ShortcutRow {
                 label: "Fullscreen",
-                actions: &[("Gallery", "ToggleFullscreen")],
+                actions: &[
+                    ("Stage", "ToggleFullscreen"),
+                    ("Gallery", "ToggleFullscreen"),
+                ],
             },
             ShortcutRow {
                 label: "Star / unstar",
