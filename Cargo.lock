@@ -2020,18 +2020,18 @@ name = "gallery"
 version = "0.1.0"
 dependencies = [
  "block2",
- "core-foundation 0.10.0",
- "core-video",
+ "futures",
  "gpui",
  "image",
  "kamadak-exif",
- "metal",
  "objc2",
  "objc2-app-kit",
  "objc2-av-foundation",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-core-media",
  "objc2-foundation",
+ "objc2-quartz-core",
  "raw-window-handle",
  "tray-icon",
 ]
@@ -3868,9 +3868,10 @@ dependencies = [
  "block2",
  "objc2",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-core-media",
- "objc2-core-video",
  "objc2-foundation",
+ "objc2-quartz-core",
 ]
 
 [[package]]
@@ -4042,6 +4043,7 @@ dependencies = [
  "bitflags 2.13.1",
  "objc2",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation",
  "objc2-metal",
 ]

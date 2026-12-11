@@ -1,22 +1,26 @@
-//! Inline playback stays on GPUI's main thread; timers carry only session identity.
+//! Inline playback stays on GPUI's main thread. AVFoundation presents frames
+//! through a native layer under the stage; the gallery polls native state on
+//! KVO wake-ups and, while something moves or the first frame is pending,
+//! once per vsync.
 
 use std::{
     path::{Path, PathBuf},
-    time::Duration,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
-use gpui::{Context, Task, Window};
+use futures::StreamExt;
+use gpui::{Bounds, Context, Pixels, Task, Window};
 
 use crate::media::{
-    video::{PlaybackState, VideoPlayer},
+    video::{LayerHost, PlaybackState, VideoPlayer, VideoSnapshot},
     Entry, MediaKind,
 };
+use crate::ui::Theme;
 
-use super::{
-    Gallery, VideoMute, VideoSeekBack, VideoSeekForward, VideoTogglePlayback, VideoVolumeDown,
-    VideoVolumeUp,
-};
+use super::Gallery;
 
+mod controls;
 mod view;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -31,16 +35,68 @@ impl SessionId {
     }
 }
 
+/// How long the vsync poll waits for the layer's first frame once the player
+/// is ready. A later frame still shows natively; only the overlay goes early.
+const FIRST_FRAME_WAIT: Duration = Duration::from_secs(5);
+
+/// Where the last closed player stood, so reopening the same video (after a
+/// folder refresh, hide/show, the system player or Retry) continues from there.
+#[derive(Debug, PartialEq)]
+struct Resume {
+    path: PathBuf,
+    position: f64,
+    playing: bool,
+}
+
+/// What happens to the open video's position when its player closes.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum VideoClose {
+    /// The same clip reopens right away (folder refresh, Retry): keep the
+    /// position and whether it was playing.
+    Reopen,
+    /// The clip comes back on Play (window hidden, handed to the system
+    /// player): keep the position, paused.
+    Suspend,
+    /// The clip goes away (Esc, Close, filtered or unstarred, inline video
+    /// off, another item opened): forget the position.
+    Leave,
+}
+
+/// The position kept after `close`: the live player's (`live`), or with none
+/// left, one an earlier close kept (`saved`).
+fn kept_position(close: VideoClose, live: Option<Resume>, saved: Option<Resume>) -> Option<Resume> {
+    let kept = live.or(saved);
+    match close {
+        VideoClose::Reopen => kept,
+        VideoClose::Suspend => kept.map(|resume| Resume {
+            playing: false,
+            ..resume
+        }),
+        VideoClose::Leave => None,
+    }
+}
+
 pub(super) struct VideoViewState {
     generation: u64,
     identity: Option<SessionId>,
+    /// Presents `player`. Declared first so even an implicit drop detaches the
+    /// layer before the player goes.
+    layer: Option<LayerHost>,
     player: Option<VideoPlayer>,
     error: Option<String>,
-    tick: Option<Task<()>>,
-    // User audio settings survive native failures and disposal.
+    events: Option<Task<()>>,
+    /// A vsync callback is scheduled for the current session.
+    frames_running: bool,
+    /// The layer has shown its first frame, or the wait for it timed out.
+    first_frame: bool,
+    /// When the wait for the first frame began (the player became ready).
+    first_frame_wait: Option<Instant>,
+    /// The snapshot as of the last poll-driven render.
+    rendered: VideoSnapshot,
+    // The only copy of the audio settings; each new player gets them.
     volume: f32,
     muted: bool,
-    play_requested: bool,
+    resume: Option<Resume>,
 }
 
 impl Default for VideoViewState {
@@ -48,12 +104,17 @@ impl Default for VideoViewState {
         Self {
             generation: 0,
             identity: None,
+            layer: None,
             player: None,
             error: None,
-            tick: None,
+            events: None,
+            frames_running: false,
+            first_frame: false,
+            first_frame_wait: None,
+            rendered: VideoSnapshot::default(),
             volume: 1.0,
             muted: false,
-            play_requested: false,
+            resume: None,
         }
     }
 }
@@ -82,25 +143,79 @@ impl Gallery {
             && !self.playback_hidden
     }
 
-    /// Cancel outstanding ticks before releasing native audio and retained frames.
+    /// True when a live player owns the stage, so GPUI must leave it transparent
+    /// for the native layer underneath.
+    pub(super) fn video_layer_wanted(&self) -> bool {
+        self.video.error.is_none()
+            && self
+                .video
+                .player
+                .as_ref()
+                .is_some_and(|player| player.snapshot().state != PlaybackState::Failed)
+    }
+
+    /// True while a live video owns the viewer. The root then paints nothing
+    /// opaque beneath its stage and skips the hidden browser entirely, which
+    /// also keeps per-frame renders cheap.
+    pub(super) fn video_stage_up(&self) -> bool {
+        self.selected_video_path().is_some() && self.video_layer_wanted()
+    }
+
+    /// Closes the player for `close`, keeping where it stood only when the
+    /// same clip comes back (see `kept_position`).
+    pub(super) fn close_video(&mut self, close: VideoClose) {
+        let live = self
+            .video
+            .player
+            .as_ref()
+            .zip(self.video.identity.as_ref())
+            .map(|(player, identity)| Resume {
+                path: identity.path.clone(),
+                position: player.snapshot().position,
+                playing: player.wants_playback(),
+            });
+        self.video.resume = kept_position(close, live, self.video.resume.take());
+        self.dispose_video();
+    }
+
+    /// Removes the native layer, then releases audio and the player.
     pub(super) fn dispose_video(&mut self) {
         self.video.generation += 1;
-        self.video.tick.take();
+        self.video.events.take();
+        self.video.layer.take();
         if let Some(mut player) = self.video.player.take() {
-            player.pause();
             player.dispose();
         }
         self.video.identity = None;
         self.video.error = None;
-        self.video.play_requested = false;
+        self.video.frames_running = false;
+        self.video.first_frame = false;
+        self.video.first_frame_wait = None;
     }
 
-    /// Hiding retains the selection, but reopening native playback requires Play.
+    /// Hiding retains the selection and position, but reopening native
+    /// playback requires Play.
     pub(crate) fn hide_playback(&mut self, cx: &mut Context<Self>) {
         self.playback_hidden = true;
         self.stop_slideshow();
-        self.dispose_video();
+        self.close_video(VideoClose::Suspend);
         cx.notify();
+    }
+
+    /// Pauses a playing video, for example when the window is minimized.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn pause_video(&mut self, cx: &mut Context<Self>) {
+        if let Some(player) = self.video.player.as_mut() {
+            player.pause();
+            cx.notify();
+        }
+    }
+
+    /// Drops a saved position unless `selected` is the video it belongs to,
+    /// so passing through a photo or another video starts this one over.
+    pub(super) fn keep_video_position_for(&mut self, selected: Option<&Path>) {
+        let resume = self.video.resume.take();
+        self.video.resume = resume.filter(|resume| Some(resume.path.as_path()) == selected);
     }
 
     pub(crate) fn show_playback(&mut self, cx: &mut Context<Self>) {
@@ -119,210 +234,188 @@ impl Gallery {
         if !self.prefs.video_inline || self.playback_hidden {
             return;
         }
+        let resume = self
+            .video
+            .resume
+            .take()
+            .filter(|resume| resume.path == path);
         let identity = SessionId {
             path,
             generation: self.video.generation,
         };
         self.video.identity = Some(identity.clone());
-        match VideoPlayer::new(&identity.path) {
+        let (wake, mut events) = futures::channel::mpsc::unbounded::<()>();
+        let wake = Arc::new(move || {
+            let _ = wake.unbounded_send(());
+        });
+        match VideoPlayer::new(&identity.path, wake) {
             Ok(mut player) => {
                 player.set_volume(self.video.volume);
-                if player.snapshot().muted != self.video.muted {
-                    player.toggle_mute();
-                }
-                if player.poll() {
-                    cx.notify();
+                player.set_muted(self.video.muted);
+                // Both are queued until the player is ready.
+                if let Some(resume) = resume {
+                    player.seek(resume.position);
+                    if resume.playing {
+                        player.play();
+                    }
                 }
                 self.video.player = Some(player);
+                // The stage hides the grid that normally drives thumb demand.
+                if let Some(index) = self.selected {
+                    let strip = self.filmstrip_indices(index);
+                    self.queue_strip_thumbs(&strip, cx);
+                }
             }
             Err(error) => {
                 self.video.error = Some(error);
                 return;
             }
         }
-
-        self.video.tick = Some(cx.spawn(async move |this, cx| loop {
-            let delay = this
-                .update(cx, |this, _| {
-                    if !this.video_session_current(&identity) {
-                        return None;
-                    }
-                    this.video.player.as_ref().map(|player| {
-                        if player.needs_poll() {
-                            Duration::from_millis(33)
-                        } else {
-                            // Paused native failures still reach the UI without busy redraws.
-                            Duration::from_millis(200)
+        // Native events (readiness, play/pause/stall, landed seeks) arrive here
+        // even while paused, when no vsync loop runs.
+        self.video.events = Some(cx.spawn(async move |this, cx| {
+            while events.next().await.is_some() {
+                while events.try_recv().is_ok() {}
+                let current = this
+                    .update(cx, |this, cx| {
+                        let current = this.video_session_current(&identity);
+                        if current {
+                            this.poll_video(cx);
                         }
+                        current
                     })
-                })
-                .ok()
-                .flatten();
-            let Some(delay) = delay else { break };
-            cx.background_executor().timer(delay).await;
-            let keep_polling = this
-                .update(cx, |this, cx| {
-                    if !this.video_session_current(&identity) {
-                        return false;
-                    }
-                    if crate::app::is_hidden() {
-                        this.hide_playback(cx);
-                        return false;
-                    }
-                    let Some(player) = this.video.player.as_mut() else {
-                        return false;
-                    };
-                    if player.poll() {
-                        if player.snapshot().state != PlaybackState::Loading {
-                            this.video.play_requested = matches!(
-                                player.snapshot().state,
-                                PlaybackState::Playing | PlaybackState::Waiting
-                            );
-                        }
-                        cx.notify();
-                    }
-                    true
-                })
-                .unwrap_or(false);
-            if !keep_polling {
-                break;
+                    .unwrap_or(false);
+                if !current {
+                    break;
+                }
             }
         }));
-    }
-
-    pub(super) fn toggle_video_playback(&mut self, cx: &mut Context<Self>) {
-        if self.player_shortcuts_blocked()
-            || self.selected_video_path().is_none()
-            || !self.prefs.video_inline
-        {
-            return;
-        }
-        let retry = self
-            .video
-            .player
-            .as_ref()
-            .is_none_or(|player| matches!(player.snapshot().state, PlaybackState::Failed));
-        if retry {
-            self.prepare_video(cx);
-        }
-        if let Some(player) = self.video.player.as_mut() {
-            player.toggle_playback();
-            self.video.play_requested = !self.video.play_requested;
-        }
         cx.notify();
     }
 
-    fn seek_video(&mut self, seconds: f64, cx: &mut Context<Self>) {
-        if self.player_shortcuts_blocked() || self.selected_video_path().is_none() {
+    fn poll_video(&mut self, cx: &mut Context<Self>) {
+        let Some(player) = self.video.player.as_mut() else {
             return;
+        };
+        let before = player.snapshot().clone();
+        let changed =
+            player.poll() && needs_render(&self.video.rendered, &before, player.snapshot());
+        if player.snapshot().state == PlaybackState::Failed {
+            // The stage falls back to a message; nothing may show through it.
+            self.video.layer = None;
         }
-        if let Some(player) = self.video.player.as_mut() {
-            if let Some(target) = seek_target(seconds, player.snapshot().duration) {
-                player.seek(target);
+        if !self.video.first_frame && player.snapshot().state != PlaybackState::Loading {
+            let wait = *self.video.first_frame_wait.get_or_insert_with(Instant::now);
+            let shown = self
+                .video
+                .layer
+                .as_ref()
+                .is_some_and(LayerHost::is_ready_for_display);
+            if shown || wait.elapsed() >= FIRST_FRAME_WAIT {
+                self.video.first_frame = true;
                 cx.notify();
             }
         }
-    }
-
-    fn seek_video_by(&mut self, delta: f64, cx: &mut Context<Self>) {
-        if let Some(player) = &self.video.player {
-            self.seek_video(player.snapshot().position + delta, cx);
+        // A render restarts the vsync loop when playback starts moving again.
+        if changed || (player.needs_frames() && !self.video.frames_running) {
+            self.video.rendered = player.snapshot().clone();
+            cx.notify();
         }
     }
 
-    fn set_video_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
-        if self.player_shortcuts_blocked()
-            || self.selected_video_path().is_none()
-            || !volume.is_finite()
-        {
+    /// Keeps the native layer on the stage GPUI just laid out and starts the
+    /// vsync loop when needed. Runs in prepaint, so the layer follows resizes,
+    /// fullscreen and scale changes in the same frame GPUI draws them.
+    pub(super) fn sync_video_stage(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(player) = self.video.player.as_ref() else {
+            return;
+        };
+        if self.video.layer.is_none() {
+            self.video.layer = LayerHost::install(window, player);
+            if self.video.layer.is_none() {
+                // Without a layer nothing would ever show; say so instead of
+                // leaving "Loading video…" over a clip that plays only audio.
+                self.dispose_video();
+                self.video.error =
+                    Some("The video layer could not be attached to this window.".into());
+                cx.notify();
+                return;
+            }
+        }
+        if let Some(layer) = &self.video.layer {
+            layer.sync(bounds, window.scale_factor(), Theme::current().lightbox);
+        }
+        if !self.video.frames_running && self.video_wants_frames() {
+            if let Some(identity) = self.video.identity.clone() {
+                self.video.frames_running = true;
+                cx.on_next_frame(window, move |this, window, cx| {
+                    this.video_frame(identity, window, cx)
+                });
+            }
+        }
+    }
+
+    /// The layer's first frame has no event (see `LayerHost`), so once the
+    /// player is ready polls run until it shows or `FIRST_FRAME_WAIT` passes,
+    /// and afterwards only while the playhead moves.
+    fn video_wants_frames(&self) -> bool {
+        let Some(player) = self.video.player.as_ref() else {
+            return false;
+        };
+        let first_frame_pending = self.video.layer.is_some()
+            && !self.video.first_frame
+            && player.snapshot().state != PlaybackState::Loading;
+        self.video_layer_wanted() && (first_frame_pending || player.needs_frames())
+    }
+
+    /// One vsync step: moves the playhead in the frame it changes. Stops
+    /// itself once playback stops; native events take over from there.
+    fn video_frame(&mut self, identity: SessionId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.video_session_current(&identity) {
             return;
         }
-        self.video.volume = volume.clamp(0.0, 1.0);
-        if let Some(player) = self
-            .video
-            .player
-            .as_mut()
-            .filter(|player| player.snapshot().state != PlaybackState::Failed)
-        {
-            player.set_volume(self.video.volume);
+        self.poll_video(cx);
+        if self.video_wants_frames() {
+            cx.on_next_frame(window, move |this, window, cx| {
+                this.video_frame(identity, window, cx)
+            });
+        } else {
+            self.video.frames_running = false;
         }
-        cx.notify();
-    }
-
-    pub(super) fn change_video_volume(&mut self, delta: f32, cx: &mut Context<Self>) {
-        self.set_video_volume(self.video.volume + delta, cx);
-    }
-
-    fn toggle_video_mute(&mut self, cx: &mut Context<Self>) {
-        if self.player_shortcuts_blocked() || self.selected_video_path().is_none() {
-            return;
-        }
-        self.video.muted = !self.video.muted;
-        if let Some(player) = self.video.player.as_mut().filter(|player| {
-            player.snapshot().state != PlaybackState::Failed
-                && player.snapshot().muted != self.video.muted
-        }) {
-            player.toggle_mute();
-        }
-        cx.notify();
-    }
-
-    pub(super) fn video_toggle_playback(
-        &mut self,
-        _: &VideoTogglePlayback,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.toggle_video_playback(cx);
-    }
-
-    pub(super) fn video_seek_back(
-        &mut self,
-        _: &VideoSeekBack,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.seek_video_by(-5.0, cx);
-    }
-
-    pub(super) fn video_seek_forward(
-        &mut self,
-        _: &VideoSeekForward,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.seek_video_by(5.0, cx);
-    }
-
-    pub(super) fn video_mute(&mut self, _: &VideoMute, _: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_video_mute(cx);
-    }
-
-    pub(super) fn video_volume_up(
-        &mut self,
-        _: &VideoVolumeUp,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.change_video_volume(0.05, cx);
-    }
-
-    pub(super) fn video_volume_down(
-        &mut self,
-        _: &VideoVolumeDown,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.change_video_volume(-0.05, cx);
     }
 }
 
-fn seek_target(seconds: f64, duration: Option<f64>) -> Option<f64> {
-    if !seconds.is_finite() {
-        return None;
-    }
-    let end = duration.filter(|value| value.is_finite() && *value >= 0.0);
-    Some(seconds.max(0.0).min(end.unwrap_or(f64::MAX)))
+/// Whether a poll that moved the snapshot from `before` to `after` needs a
+/// re-render, given the snapshot the last poll-driven render showed.
+///
+/// Any change besides the playhead counts, measured against both: commands
+/// render their own intermediate states (a seek shows Paused, say), so a poll
+/// returning to the last polled state must still render. Re-rendering the
+/// whole view every vsync costs several times what playback itself does, so
+/// the playhead only triggers one when it moves about a pixel on the timeline
+/// (at most ~30 times a second) or the clock label ticks.
+fn needs_render(rendered: &VideoSnapshot, before: &VideoSnapshot, after: &VideoSnapshot) -> bool {
+    const TIMELINE_STEPS: f64 = 1000.0;
+    // At most ~30 playhead renders per second at 1x, even on short clips.
+    const MIN_STEP: f64 = 1.0 / 30.0;
+    let differs = |shown: &VideoSnapshot| {
+        VideoSnapshot {
+            position: after.position,
+            ..shown.clone()
+        } != *after
+    };
+    let step = after
+        .duration
+        .map_or(0.0, |d| d / TIMELINE_STEPS)
+        .max(MIN_STEP);
+    let moved = (after.position - rendered.position).abs() >= step
+        || after.position.floor() != rendered.position.floor();
+    differs(rendered) || differs(before) || moved
 }
 
 pub(super) fn opens_inline(kind: MediaKind, video_inline: bool) -> bool {
@@ -335,8 +428,59 @@ pub(super) fn slideshow_eligible(entry: &Entry) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{opens_inline, seek_target, slideshow_eligible, SessionId};
-    use crate::media::{Entry, MediaItem, MediaKind};
+    use super::{
+        kept_position, needs_render, opens_inline, slideshow_eligible, Resume, SessionId,
+        VideoClose,
+    };
+    use crate::media::{
+        video::{PlaybackState, VideoSnapshot},
+        Entry, MediaItem, MediaKind,
+    };
+
+    #[test]
+    fn playhead_renders_only_when_it_moves_visibly() {
+        let at = |position| VideoSnapshot {
+            position,
+            duration: Some(100.0),
+            ..Default::default()
+        };
+        let changed = |rendered: &VideoSnapshot, after: &VideoSnapshot| {
+            needs_render(rendered, rendered, after)
+        };
+        // 100 s over 1000 steps: 100 ms is the smallest visible move.
+        assert!(!changed(&at(10.0), &at(10.05)));
+        assert!(changed(&at(10.0), &at(10.15)));
+        assert!(changed(&at(10.99), &at(11.0)), "clock label ticks");
+        let playing = VideoSnapshot {
+            state: PlaybackState::Playing,
+            ..at(10.0)
+        };
+        assert!(changed(&at(10.0), &playing));
+        let short = |position| VideoSnapshot {
+            duration: Some(5.0),
+            ..at(position)
+        };
+        assert!(!changed(&short(1.0), &short(1.0 + 1.0 / 60.0)));
+        assert!(changed(&short(1.0), &short(1.0 + 1.0 / 30.0)));
+    }
+
+    #[test]
+    fn a_poll_back_to_the_last_rendered_state_still_renders() {
+        // Shift+→ at the end: the poll rendered Ended, the seek command then
+        // showed Paused, and the landing returns to Ended.
+        let ended = VideoSnapshot {
+            state: PlaybackState::Ended,
+            position: 30.0,
+            duration: Some(30.0),
+            ..Default::default()
+        };
+        let seeking = VideoSnapshot {
+            state: PlaybackState::Paused,
+            ..ended.clone()
+        };
+        assert!(needs_render(&ended, &seeking, &ended));
+        assert!(!needs_render(&ended, &ended, &ended));
+    }
 
     #[test]
     fn video_preference_controls_routing_and_slideshows_accept_only_photos() {
@@ -359,6 +503,26 @@ mod tests {
     }
 
     #[test]
+    fn only_closes_that_bring_the_same_clip_back_keep_its_position() {
+        let at = |position, playing| {
+            Some(Resume {
+                path: "/library/clip.mov".into(),
+                position,
+                playing,
+            })
+        };
+        let kept = |close| kept_position(close, at(12.0, true), None);
+        assert_eq!(kept(VideoClose::Reopen), at(12.0, true));
+        assert_eq!(kept(VideoClose::Suspend), at(12.0, false), "waits for Play");
+        // Hidden, then refreshed: the player is gone but its position stays.
+        let after_hide = kept_position(VideoClose::Reopen, None, at(12.0, false));
+        assert_eq!(after_hide, at(12.0, false));
+        assert_eq!(kept(VideoClose::Leave), None);
+        let saved = kept_position(VideoClose::Leave, None, at(12.0, false));
+        assert_eq!(saved, None, "leaving forgets a hidden clip's position");
+    }
+
+    #[test]
     fn late_ticks_cannot_target_a_reopened_path_or_a_different_selection() {
         let first = SessionId {
             path: "/library/clip.mov".into(),
@@ -378,15 +542,5 @@ mod tests {
         assert!(!first.is_current(Some(&first), Some(other.path.as_path())));
         assert!(!first.is_current(None, Some(first.path.as_path())));
         assert!(!first.is_current(Some(&first), None));
-    }
-
-    #[test]
-    fn seeking_rejects_invalid_values_and_clamps_to_known_duration() {
-        assert_eq!(seek_target(f64::NAN, Some(10.0)), None);
-        assert_eq!(seek_target(f64::INFINITY, Some(10.0)), None);
-        assert_eq!(seek_target(-5.0, Some(10.0)), Some(0.0));
-        assert_eq!(seek_target(15.0, Some(10.0)), Some(10.0));
-        assert_eq!(seek_target(5.0, None), Some(5.0));
-        assert_eq!(seek_target(5.0, Some(f64::NAN)), Some(5.0));
     }
 }

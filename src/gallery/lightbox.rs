@@ -333,10 +333,7 @@ impl Gallery {
                         false,
                         cx,
                         |this, _, _, cx| {
-                            this.reset_viewer(cx);
-                            this.selected = None;
-                            this.stop_slideshow();
-                            cx.notify();
+                            this.dismiss_viewer(cx);
                         },
                     ))),
             )

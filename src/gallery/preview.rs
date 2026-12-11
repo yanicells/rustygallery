@@ -10,6 +10,11 @@ impl Gallery {
         self.dispose_video();
         self.preview_gen += 1;
         self.viewer.clear_preview_assets(cx);
+        let selected = self
+            .selected
+            .and_then(|i| self.entries.get(i))
+            .map(|entry| entry.path().to_path_buf());
+        self.keep_video_position_for(selected.as_deref());
         let Some(index) = self.selected else { return };
         let Some(Entry::Media(item)) = self.entries.get(index) else {
             return;

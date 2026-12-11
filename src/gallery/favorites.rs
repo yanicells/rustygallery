@@ -5,7 +5,7 @@ use std::{
 
 use gpui::{Context, Window};
 
-use super::{Filter, Gallery, ToggleStar};
+use super::{video::VideoClose, Filter, Gallery, ToggleStar};
 
 impl Gallery {
     pub(super) fn is_favorite(&self, path: &Path) -> bool {
@@ -44,6 +44,7 @@ impl Gallery {
                         self.viewer.peek = true;
                     }
                 } else {
+                    self.close_video(VideoClose::Leave);
                     self.reset_viewer(cx);
                     self.selected = None;
                     self.stop_slideshow();
