@@ -27,7 +27,8 @@ fn stats(metadata: &Metadata) -> (u64, u64) {
 }
 
 /// Visit an unsorted listing without constructing UI entries. Directory symlinks
-/// remain browseable, but recursive walks never follow them. File symlinks work.
+/// are never followed, matching `tree.rs` so the grid, tree and counts agree.
+/// File symlinks work.
 fn visit_listing(
     root: &Path,
     flat: bool,
@@ -51,11 +52,7 @@ fn visit_listing(
                 let Ok(metadata) = fs::metadata(&path) else {
                     continue;
                 };
-                if metadata.is_dir() {
-                    if !flat && !skip_dir(&path, extra_ignore) {
-                        visit(path, metadata, None);
-                    }
-                } else if metadata.is_file() {
+                if metadata.is_file() {
                     if let Some(kind) = media_kind(&path) {
                         visit(path, metadata, Some(kind));
                     }
@@ -387,6 +384,31 @@ mod tests {
             .iter()
             .any(|entry| entry.path() == dir.join("linked.jpg")));
         assert_eq!(listing_stamp(&dir, true, &ignore), stamp_entries(&entries));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn browse_listing_skips_directory_symlinks_like_tree_and_counts() {
+        use std::os::unix::fs::symlink;
+
+        let dir = temp_tree();
+        symlink(dir.join("pics"), dir.join("linked-dir")).unwrap();
+        symlink(dir.join("pics/a.jpg"), dir.join("linked.jpg")).unwrap();
+        let ignore = crate::media::default_ignore_list();
+
+        let entries = scan_browse(&dir, &ignore);
+        let folders: Vec<_> = entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Folder(f) => Some(f.path.clone()),
+                Entry::Media(_) => None,
+            })
+            .collect();
+        assert!(!folders.contains(&dir.join("linked-dir")));
+        assert_eq!(folders, crate::media::list_subfolders(&dir, &ignore));
+        assert!(entries.iter().any(|e| e.path() == dir.join("linked.jpg")));
+        assert_eq!(listing_stamp(&dir, false, &ignore), stamp_entries(&entries));
         let _ = fs::remove_dir_all(dir);
     }
 }
