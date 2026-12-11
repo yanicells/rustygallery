@@ -240,6 +240,8 @@ pub struct Gallery {
 pub(super) enum DropHint {
     OpenLibrary,
     ImportHere,
+    /// A folder held over the sidebar pins on drop.
+    Pin,
 }
 
 impl Gallery {

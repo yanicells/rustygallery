@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use gpui::{
-    div, prelude::*, px, rgba, AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Window,
+    div, prelude::*, px, rgba, AnyElement, Context, CursorStyle, ExternalPaths, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Window,
 };
 
 use crate::media::FolderCount;
@@ -189,6 +189,19 @@ impl Gallery {
             .border_color(rgba(t.line))
             .text_size(px(13.))
             .text_color(rgba(t.tx))
+            // Finder-style: a folder dropped on the sidebar is pinned. Before
+            // any library is open it falls through and opens as the library.
+            .when(!first_launch, |s| {
+                s.can_drop(|value, _, _| {
+                    value
+                        .downcast_ref::<ExternalPaths>()
+                        .is_some_and(|p| p.paths().iter().any(|p| p.is_dir()))
+                })
+                .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(rgba(Theme::current().selbg)))
+                .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                    this.pin_dropped(paths, cx);
+                }))
+            })
             .child(
                 div()
                     .h(px(TITLEBAR_H - 2.))
@@ -308,8 +321,8 @@ impl Gallery {
                     .line_height(px(17.4))
                     .text_color(rgba(t.tx3))
                     .child(
-                        "Pin the folders you sort into, like Keepers or Family; \
-                         numbers 1–9 then move files there. Drop them here.",
+                        "Pin the folders you visit often, like Keepers or Family, \
+                         to jump to them in one click.",
                     ),
             )
             .into_any_element()

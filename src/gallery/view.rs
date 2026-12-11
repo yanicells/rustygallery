@@ -125,9 +125,13 @@ impl Render for Gallery {
                 this.drop_external(None, paths, window, cx);
             }))
             .on_drag_move::<ExternalPaths>(cx.listener(
-                |this, event: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
+                |this, event: &gpui::DragMoveEvent<ExternalPaths>, window, cx| {
                     let paths = event.drag(cx).clone();
-                    this.hint_external(&paths, cx);
+                    if f32::from(event.event.position.x) < this.sidebar_width(window) {
+                        this.hint_pin(&paths, cx);
+                    } else {
+                        this.hint_external(&paths, cx);
+                    }
                 },
             ))
             .on_mouse_move(cx.listener(|this, e, _, cx| this.resize_sidebar(e, cx)))
@@ -203,6 +207,7 @@ impl Gallery {
                 let text = match hint {
                     DropHint::OpenLibrary => "Drop to open this folder",
                     DropHint::ImportHere => "Drop to add to this folder",
+                    DropHint::Pin => "Drop to pin this folder",
                 };
                 s.child(
                     div()

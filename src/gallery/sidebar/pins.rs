@@ -4,12 +4,12 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    div, point, prelude::*, px, rgba, AnyElement, App, ClipboardItem, Context, MouseButton,
-    MouseDownEvent, Pixels, Point, SharedString, Window,
+    div, point, prelude::*, px, rgba, AnyElement, App, ClipboardItem, Context, ExternalPaths,
+    MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window,
 };
 
 use crate::gallery::browse::{BrowseMenu, LitRow};
-use crate::gallery::Gallery;
+use crate::gallery::{DropHint, Gallery};
 use crate::media::Entry;
 use crate::ui::{fit, icon, menu_item, menu_panel, menu_separator, text_tooltip, Icon, Theme};
 
@@ -70,18 +70,57 @@ impl Gallery {
         self.root.starts_with(path) || self.folder == path
     }
 
-    /// `+`: pin the focused folder tile, else the folder in view.
-    fn pin_current(&mut self, cx: &mut Context<Self>) {
-        let target = match self.focused.and_then(|i| self.entries.get(i)) {
+    /// What `+` pins: the focused folder tile, else the folder in view.
+    fn pin_target(&self) -> PathBuf {
+        match self.focused.and_then(|i| self.entries.get(i)) {
             Some(Entry::Folder(f)) if !f.package => f.path.clone(),
             _ => self.folder.clone(),
-        };
-        if !self.prefs.is_saved(&target) {
-            self.prefs.saved.push(target);
+        }
+    }
+
+    fn pin_current(&mut self, cx: &mut Context<Self>) {
+        let target = self.pin_target();
+        self.pin_folders([target], cx);
+    }
+
+    /// Pin each folder not pinned yet, in order, after the existing pins.
+    fn pin_folders(&mut self, folders: impl IntoIterator<Item = PathBuf>, cx: &mut Context<Self>) {
+        let mut added = false;
+        for folder in folders {
+            if !self.prefs.is_saved(&folder) {
+                self.prefs.saved.push(folder);
+                added = true;
+            }
+        }
+        if added {
             self.prefs.save();
             self.refresh_places(cx);
         }
         cx.notify();
+    }
+
+    /// Folders dropped on the sidebar become pins; dropped files are ignored.
+    pub(crate) fn pin_dropped(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        self.drop_hint = None;
+        let dirs: Vec<PathBuf> = paths
+            .paths()
+            .iter()
+            .filter(|p| p.is_dir())
+            .cloned()
+            .collect();
+        self.pin_folders(dirs, cx);
+    }
+
+    /// The drop hint while something is held over the sidebar.
+    pub(crate) fn hint_pin(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        let pinnable = !self.first_launch() && paths.paths().iter().any(|p| p.is_dir());
+        if !pinnable {
+            return self.hint_external(paths, cx);
+        }
+        if self.drop_hint != Some(DropHint::Pin) {
+            self.drop_hint = Some(DropHint::Pin);
+            cx.notify();
+        }
     }
 
     fn move_pin(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
@@ -103,25 +142,39 @@ impl Gallery {
         let t = Theme::current();
         let lit = self.lit_row();
         let pins = self.prefs.saved.clone();
-        let header = section_header("Pinned")
-            .id("pins-header")
-            .tooltip(text_tooltip("1–9 move here"))
-            .child(
-                div()
-                    .id("pin-add")
-                    .size(px(20.))
-                    .mr(px(-5.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(5.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgba(t.hover)))
-                    .tooltip(text_tooltip("Pin this folder"))
-                    .child(icon(Icon::Plus, 12., rgba(t.tx3)))
-                    .on_click(cx.listener(|this, _, _, cx| this.pin_current(cx))),
-            );
+        let target = self.pin_target();
+        let target_name = pin_name(&target);
+        let add_tip = if self.prefs.is_saved(&target) {
+            format!("“{target_name}” is pinned")
+        } else {
+            format!("Pin “{target_name}”")
+        };
+        let header = section_header("Pinned").child(
+            div()
+                .id("pin-add")
+                .size(px(20.))
+                .mr(px(-5.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgba(t.hover)))
+                .tooltip(text_tooltip(add_tip))
+                .child(icon(Icon::Plus, 12., rgba(t.tx3)))
+                .on_click(cx.listener(|this, _, _, cx| this.pin_current(cx))),
+        );
         let mut list = div().flex().flex_col().child(header);
+        if pins.is_empty() {
+            list = list.child(
+                div()
+                    .px(px(9.))
+                    .text_size(px(12.))
+                    .line_height(px(17.4))
+                    .text_color(rgba(t.tx3))
+                    .child("Drop a folder here, or click + to pin one."),
+            );
+        }
         for (i, path) in pins.into_iter().enumerate() {
             let is_lit = lit == LitRow::Pin(i);
             list = list.child(self.render_pin_row(i, path, is_lit, window, cx));
