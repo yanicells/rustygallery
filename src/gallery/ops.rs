@@ -707,6 +707,8 @@ impl Gallery {
         let Some(items) = toast.undo else {
             return;
         };
+        // Undo from the viewer lands back in the viewer, on the restored item.
+        let in_viewer = self.selected.is_some();
         self.stop_slideshow();
         self.dispose_video();
         self.queue_recounts(&items);
@@ -731,7 +733,8 @@ impl Gallery {
             }
         }
         let focus = last.unwrap_or_else(|| self.folder.clone());
-        self.reload_listing(self.folder.clone(), focus, false, cx);
+        let reopen = in_viewer && focus.is_file();
+        self.reload_listing(self.folder.clone(), focus, reopen, cx);
     }
 }
 

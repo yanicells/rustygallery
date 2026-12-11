@@ -299,8 +299,10 @@ pub(crate) fn trash_path(path: &Path, root: &Path) -> Result<PathBuf, FsError> {
     }
 }
 
+/// Moves an item back for Undo. One end must be in the library: a move or
+/// import puts back from inside it, a trash restore puts back into it.
 pub(crate) fn restore_path(from: &Path, to: &Path, root: &Path) -> Result<PathBuf, FsError> {
-    if !under_root(from, root) {
+    if !under_root(from, root) && !under_root(to, root) {
         return Err(FsError::OutsideRoot);
     }
     if to.exists() && !same_path(from, to) {
@@ -405,6 +407,24 @@ mod tests {
             Err(FsError::InvalidName)
         );
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn restore_puts_back_from_outside_the_library_but_never_outside_to_outside() {
+        let root = temp_dir("restore-root");
+        let trash = temp_dir("restore-trash");
+        let trashed = trash.join("shot.jpg");
+        fs::write(&trashed, b"a").unwrap();
+        let back = restore_path(&trashed, &root.join("shot.jpg"), &root).unwrap();
+        assert!(back.is_file());
+        assert!(!trashed.exists());
+        fs::write(&trashed, b"b").unwrap();
+        assert_eq!(
+            restore_path(&trashed, &trash.join("elsewhere.jpg"), &root),
+            Err(FsError::OutsideRoot)
+        );
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(trash);
     }
 
     #[test]
