@@ -184,7 +184,6 @@ impl Gallery {
         self.video.events.take();
         self.video.layer.take();
         if let Some(mut player) = self.video.player.take() {
-            player.pause();
             player.dispose();
         }
         self.video.identity = None;
@@ -338,6 +337,15 @@ impl Gallery {
         };
         if self.video.layer.is_none() {
             self.video.layer = LayerHost::install(window, player);
+            if self.video.layer.is_none() {
+                // Without a layer nothing would ever show; say so instead of
+                // leaving "Loading video…" over a clip that plays only audio.
+                self.dispose_video();
+                self.video.error =
+                    Some("The video layer could not be attached to this window.".into());
+                cx.notify();
+                return;
+            }
         }
         if let Some(layer) = &self.video.layer {
             layer.sync(bounds, window.scale_factor(), Theme::current().lightbox);

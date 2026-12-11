@@ -332,7 +332,9 @@ impl VideoPlayer {
     }
 
     fn poll_native(&mut self) {
-        let native = self.native.as_ref().unwrap();
+        let Some(native) = self.native.as_ref() else {
+            return;
+        };
         // SAFETY: Status reads on the owning main thread.
         let failure = native.item_end.take_failure().or_else(|| unsafe {
             (native.item.status() == AVPlayerItemStatus::Failed
@@ -360,7 +362,9 @@ impl VideoPlayer {
     /// Picks up `ReadyToPlay`, then applies any seek or play requested early.
     /// Waits as long as AVFoundation keeps loading; only a failed item fails.
     fn become_ready(&mut self) -> bool {
-        let native = self.native.as_ref().unwrap();
+        let Some(native) = self.native.as_ref() else {
+            return false;
+        };
         // SAFETY: Main-thread item reads.
         let (status, duration) = unsafe { (native.item.status(), native.item.duration()) };
         if status != AVPlayerItemStatus::ReadyToPlay {
@@ -413,15 +417,23 @@ impl VideoPlayer {
     }
 
     fn sync_playback(&mut self) {
-        let native = self.native.as_ref().unwrap();
+        let Some(native) = self.native.as_ref() else {
+            return;
+        };
         // SAFETY: Main-thread player/item reads.
-        let (time, rate, control) = unsafe {
+        let (time, rate, control, item_duration) = unsafe {
             (
                 native.player.currentTime(),
                 native.player.rate(),
                 native.player.timeControlStatus(),
+                native.item.duration(),
             )
         };
+        // Some files only know their duration after ReadyToPlay; without one
+        // seeking stays disabled, so keep asking until it arrives.
+        if self.snapshot.duration.is_none() {
+            self.snapshot.duration = finite_seconds(item_duration).filter(|d| *d > 0.0);
+        }
         let reached_end = native.item_end.take_reached();
         let duration = self.snapshot.duration;
         if !self.chase.busy() && !self.chase.ended() {
