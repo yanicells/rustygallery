@@ -16,6 +16,12 @@ use crate::gallery::Gallery;
 use crate::media::{own_counts, recount, walk_counts, Entry, FolderCount};
 use crate::prefs::Prefs;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SubfolderSnap {
+    media_count: usize,
+    modified: u64,
+}
+
 #[derive(Default)]
 pub(crate) struct Counts {
     map: HashMap<PathBuf, FolderCount>,
@@ -25,13 +31,13 @@ pub(crate) struct Counts {
     complete: HashSet<PathBuf>,
     /// Folders waiting for a recount once the current listing lands.
     queued: Vec<PathBuf>,
-    /// Folders whose cached count is known to be wrong, re-walked on recount.
-    stale: HashSet<PathBuf>,
-    /// The open folder's subfolders and their own media counts before a
-    /// reload, to spot which of them changed.
-    before: Option<(PathBuf, HashMap<PathBuf, usize>)>,
+    /// The open folder's subfolders before a reload, to spot which changed.
+    before: Option<(PathBuf, HashMap<PathBuf, SubfolderSnap>)>,
     /// One recount runs at a time, so results land in order.
     recounting: bool,
+    /// Incremented whenever a recount lands, so an in-flight full walk won't
+    /// overwrite fresher numbers at the end.
+    recount_gen: u64,
 }
 
 impl Counts {
@@ -52,40 +58,97 @@ impl Counts {
 
     /// Remember the subfolders of `folder` as listed before it reloads.
     pub fn note_before_reload(&mut self, folder: &Path, entries: &[Entry]) {
-        self.before = Some((folder.to_path_buf(), own_media(entries).collect()));
+        self.before = Some((folder.to_path_buf(), own_subfolders(entries).collect()));
     }
 
-    /// After `folder` reloads, mark subfolders whose own media changed (or
-    /// that are new) stale, so their subtree is walked again.
+    /// After `folder` reloads, prune removed subfolders and queue any new or
+    /// changed ones so they recount shallowly without re-walking unchanged
+    /// nested subtrees.
     pub fn compare_after_reload(&mut self, folder: &Path, entries: &[Entry]) {
         let Some((before_folder, before)) = self.before.take() else {
             return;
         };
-        if before_folder == folder {
-            let after: Vec<_> = own_media(entries).collect();
-            self.stale.extend(changed_subfolders(&before, &after));
+        if before_folder != folder {
+            return;
+        }
+        let after: Vec<_> = own_subfolders(entries).collect();
+        for removed in removed_subfolders(&before, &after) {
+            self.map.retain(|path, _| !path.starts_with(&removed));
+        }
+        for changed in changed_subfolders(&before, &after) {
+            self.queue(changed);
         }
     }
 }
 
-/// Each subfolder tile's path and own media count.
-fn own_media(entries: &[Entry]) -> impl Iterator<Item = (PathBuf, usize)> + '_ {
+/// Each subfolder tile's path, immediate media count and modified timestamp.
+fn own_subfolders(entries: &[Entry]) -> impl Iterator<Item = (PathBuf, SubfolderSnap)> + '_ {
     entries.iter().filter_map(|e| match e {
-        Entry::Folder(f) if !f.package => Some((f.path.clone(), f.media_count)),
+        Entry::Folder(f) if !f.package => Some((
+            f.path.clone(),
+            SubfolderSnap {
+                media_count: f.media_count,
+                modified: f.modified,
+            },
+        )),
         _ => None,
     })
 }
 
-/// Subfolders that are new or whose own media count changed.
+/// Subfolders that are new or whose immediate media count or mtime changed.
 fn changed_subfolders(
-    before: &HashMap<PathBuf, usize>,
-    after: &[(PathBuf, usize)],
+    before: &HashMap<PathBuf, SubfolderSnap>,
+    after: &[(PathBuf, SubfolderSnap)],
 ) -> Vec<PathBuf> {
     after
         .iter()
-        .filter(|(path, count)| before.get(path) != Some(count))
+        .filter(|(path, snap)| before.get(path) != Some(snap))
         .map(|(path, _)| path.clone())
         .collect()
+}
+
+/// Subfolders that existed before the reload and are gone after.
+fn removed_subfolders(
+    before: &HashMap<PathBuf, SubfolderSnap>,
+    after: &[(PathBuf, SubfolderSnap)],
+) -> Vec<PathBuf> {
+    before
+        .keys()
+        .filter(|path| !after.iter().any(|(after_path, _)| after_path == *path))
+        .cloned()
+        .collect()
+}
+
+/// Pair each queued folder with its deepest walked root, ordered deepest
+/// first so children recount before parents and redundant ancestors under the
+/// same root are skipped.
+fn plan_recount_jobs(queued: Vec<PathBuf>, walked: &HashSet<PathBuf>) -> Vec<(PathBuf, PathBuf)> {
+    let mut jobs: Vec<(PathBuf, PathBuf)> = queued
+        .into_iter()
+        .filter_map(|dir| {
+            let root = walked
+                .iter()
+                .filter(|r| dir.starts_with(r))
+                .max_by_key(|r| r.components().count())?;
+            Some((dir, root.clone()))
+        })
+        .collect();
+    jobs.sort_by(|(a, _), (b, _)| {
+        b.components()
+            .count()
+            .cmp(&a.components().count())
+            .then_with(|| a.cmp(b))
+    });
+    let mut planned: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(jobs.len());
+    for (dir, root) in jobs {
+        let covered = planned
+            .iter()
+            .any(|(deeper, deeper_root)| deeper_root == &root && deeper.starts_with(&dir));
+        if !covered {
+            planned.push((dir, root));
+        }
+    }
+    planned
 }
 
 impl Gallery {
@@ -100,6 +163,7 @@ impl Gallery {
         if !self.browse.counts.walked.insert(root.clone()) {
             return;
         }
+        let start_gen = self.browse.counts.recount_gen;
         let ignore = self.prefs.ignore.clone();
         cx.spawn(async move |this, cx| {
             let cache_root = root.clone();
@@ -149,14 +213,30 @@ impl Gallery {
                 }
             }
             all.push((root.clone(), total));
-            this.update(cx, |this, cx| {
-                this.browse.counts.merge([(root.clone(), total)]);
-                this.browse.counts.complete.insert(root.clone());
-                cx.notify();
-            })
-            .ok();
-            cx.background_spawn(async move { save_cache(&root, &all) })
-                .await;
+            let should_save = this
+                .update(cx, |this, cx| {
+                    if !this.counts_wanted(&root) {
+                        this.browse.counts.walked.remove(&root);
+                        return false;
+                    }
+                    this.browse.counts.complete.insert(root.clone());
+                    if this.browse.counts.recount_gen == start_gen {
+                        this.browse.counts.merge([(root.clone(), total)]);
+                        cx.notify();
+                        true
+                    } else {
+                        // A recount ran mid-walk; recompute the root from the
+                        // fresh map and let flush_recounts write the cache.
+                        this.browse.counts.queue(root.clone());
+                        this.flush_recounts(cx);
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            if should_save {
+                cx.background_spawn(async move { save_cache(&root, &all) })
+                    .await;
+            }
         })
         .detach();
     }
@@ -167,35 +247,22 @@ impl Gallery {
         if counts.recounting || counts.queued.is_empty() {
             return;
         }
-        // Each folder is recounted under the deepest walked root holding it.
-        let jobs: Vec<(PathBuf, PathBuf)> = std::mem::take(&mut counts.queued)
-            .into_iter()
-            .filter_map(|dir| {
-                let root = counts
-                    .walked
-                    .iter()
-                    .filter(|r| dir.starts_with(r))
-                    .max_by_key(|r| r.components().count())?;
-                Some((dir, root.clone()))
-            })
-            .collect();
+        let jobs = plan_recount_jobs(std::mem::take(&mut counts.queued), &counts.walked);
         if jobs.is_empty() {
             return;
         }
-        let stale = std::mem::take(&mut counts.stale);
         let mut known: HashMap<PathBuf, FolderCount> = counts
             .map
             .iter()
-            .filter(|(path, _)| {
-                !stale.contains(*path) && jobs.iter().any(|(_, root)| path.starts_with(root))
-            })
+            .filter(|(path, _)| jobs.iter().any(|(_, root)| path.starts_with(root)))
             .map(|(path, count)| (path.clone(), *count))
             .collect();
         counts.recounting = true;
         let ignore = self.prefs.ignore.clone();
         cx.spawn(async move |this, cx| {
-            let (fresh, roots) = cx
+            let (fresh, removed, roots) = cx
                 .background_spawn(async move {
+                    let start_keys: Vec<PathBuf> = known.keys().cloned().collect();
                     let mut fresh = Vec::new();
                     let mut roots = Vec::new();
                     for (dir, root) in jobs {
@@ -204,12 +271,20 @@ impl Gallery {
                             roots.push(root);
                         }
                     }
-                    (fresh, roots)
+                    let removed: Vec<PathBuf> = start_keys
+                        .into_iter()
+                        .filter(|k| !known.contains_key(k))
+                        .collect();
+                    (fresh, removed, roots)
                 })
                 .await;
             this.update(cx, |this, cx| {
                 let counts = &mut this.browse.counts;
+                for path in removed {
+                    counts.map.remove(&path);
+                }
                 counts.merge(fresh);
+                counts.recount_gen += 1;
                 counts.recounting = false;
                 for root in roots.into_iter().filter(|r| counts.complete.contains(r)) {
                     let entries: Vec<_> = counts
@@ -342,16 +417,54 @@ mod tests {
     }
 
     #[test]
-    fn a_reload_marks_only_changed_or_new_subfolders_stale() {
-        let before: HashMap<_, _> = [("/Trips/Japan".into(), 4), ("/Trips/Nara".into(), 2)].into();
+    fn a_reload_spots_new_removed_and_modified_subfolders() {
+        let snap = |media_count, modified| SubfolderSnap {
+            media_count,
+            modified,
+        };
+        let before: HashMap<_, _> = [
+            ("/Trips/Japan".into(), snap(4, 100)),
+            ("/Trips/Nara".into(), snap(2, 100)),
+            ("/Trips/Old".into(), snap(5, 100)),
+        ]
+        .into();
         let after = [
-            ("/Trips/Japan".into(), 4),
-            ("/Trips/Nara".into(), 3),
-            ("/Trips/Oslo".into(), 0),
+            // Same count, newer mtime (e.g. a nested subfolder was added or removed).
+            ("/Trips/Japan".into(), snap(4, 200)),
+            ("/Trips/Nara".into(), snap(2, 100)),
+            ("/Trips/Oslo".into(), snap(0, 300)),
         ];
         assert_eq!(
             changed_subfolders(&before, &after),
-            [PathBuf::from("/Trips/Nara"), "/Trips/Oslo".into()]
+            [PathBuf::from("/Trips/Japan"), "/Trips/Oslo".into()]
+        );
+        assert_eq!(
+            removed_subfolders(&before, &after),
+            [PathBuf::from("/Trips/Old")]
+        );
+    }
+
+    #[test]
+    fn recount_jobs_run_deepest_first_and_skip_covered_ancestors() {
+        let walked: HashSet<PathBuf> = ["/Trips".into(), "/Family".into()].into();
+        let jobs = plan_recount_jobs(
+            vec![
+                "/Trips".into(),
+                "/Trips/Japan".into(),
+                "/Trips/Japan/Kyoto".into(),
+                "/Trips/Iceland".into(),
+                "/Family/2024".into(),
+                "/Outside/Other".into(),
+            ],
+            &walked,
+        );
+        assert_eq!(
+            jobs,
+            [
+                ("/Trips/Japan/Kyoto".into(), "/Trips".into()),
+                ("/Family/2024".into(), "/Family".into()),
+                ("/Trips/Iceland".into(), "/Trips".into()),
+            ]
         );
     }
 }

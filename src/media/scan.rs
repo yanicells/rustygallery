@@ -1,4 +1,5 @@
 use std::{
+    cmp::Ordering,
     fs::{self, Metadata},
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
@@ -27,7 +28,8 @@ fn stats(metadata: &Metadata) -> (u64, u64) {
 }
 
 /// Visit an unsorted listing without constructing UI entries. Directory symlinks
-/// remain browseable, but recursive walks never follow them. File symlinks work.
+/// are never followed, matching `tree.rs` so the grid, tree and counts agree.
+/// File symlinks work.
 fn visit_listing(
     root: &Path,
     flat: bool,
@@ -51,11 +53,7 @@ fn visit_listing(
                 let Ok(metadata) = fs::metadata(&path) else {
                     continue;
                 };
-                if metadata.is_dir() {
-                    if !flat && !skip_dir(&path, extra_ignore) {
-                        visit(path, metadata, None);
-                    }
-                } else if metadata.is_file() {
+                if metadata.is_file() {
                     if let Some(kind) = media_kind(&path) {
                         visit(path, metadata, Some(kind));
                     }
@@ -138,16 +136,14 @@ struct FolderPeek {
 /// The folder's own media count, plus up to four mosaic paths: its own media
 /// by name (photos before videos), topped up from its first subfolders.
 fn peek_folder(dir: &Path, extra_ignore: &[String]) -> FolderPeek {
-    let (media, subdirs) = own_media_and_subdirs(dir, extra_ignore);
-    let media_count = media.len();
-    let mut mosaic = pick_mosaic(media);
+    let (media_count, mut mosaic, subdirs) = scan_dir_for_mosaic(dir, extra_ignore, MOSAIC, true);
     for sub in subdirs.into_iter().take(MOSAIC_SUBFOLDERS) {
         if mosaic.len() >= MOSAIC {
             break;
         }
-        let (media, _) = own_media_and_subdirs(&sub, extra_ignore);
         let need = MOSAIC - mosaic.len();
-        mosaic.extend(pick_mosaic(media).into_iter().take(need));
+        let (_, sub_mosaic, _) = scan_dir_for_mosaic(&sub, extra_ignore, need, false);
+        mosaic.extend(sub_mosaic);
     }
     FolderPeek {
         media_count,
@@ -155,50 +151,105 @@ fn peek_folder(dir: &Path, extra_ignore: &[String]) -> FolderPeek {
     }
 }
 
-fn pick_mosaic(mut media: Vec<(PathBuf, MediaKind)>) -> Vec<PathBuf> {
-    media.sort_by_cached_key(|(path, kind)| {
-        (
-            *kind == MediaKind::Video,
-            folder_name(path).unwrap_or("").to_lowercase(),
-        )
-    });
-    media
-        .into_iter()
-        .take(MOSAIC)
-        .map(|(path, _)| path)
-        .collect()
+fn cmp_name_against_lower(name: &str, lower: &str) -> Ordering {
+    if name.is_ascii() && lower.is_ascii() {
+        name.bytes()
+            .map(|b| b.to_ascii_lowercase())
+            .cmp(lower.bytes())
+    } else {
+        name.to_lowercase().as_str().cmp(lower)
+    }
 }
 
-/// One directory's own media and its browseable subfolders, sorted by name.
-fn own_media_and_subdirs(
+/// Keeps only the first `limit` mosaic entries (photos before videos, then
+/// lowercase name) so peeking a large folder never allocates or sorts every file.
+struct TopMosaic {
+    limit: usize,
+    items: Vec<(bool, String, PathBuf)>,
+}
+
+impl TopMosaic {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            items: Vec::with_capacity(limit),
+        }
+    }
+
+    fn consider(&mut self, is_video: bool, name: &str, path: impl FnOnce() -> PathBuf) {
+        if self.limit == 0 {
+            return;
+        }
+        if let Some((last_video, last_lower, _)) = (self.items.len() == self.limit)
+            .then(|| self.items.last())
+            .flatten()
+        {
+            let ord = is_video
+                .cmp(last_video)
+                .then_with(|| cmp_name_against_lower(name, last_lower));
+            if ord != Ordering::Less {
+                return;
+            }
+        }
+        let lower = name.to_lowercase();
+        let pos = self
+            .items
+            .iter()
+            .position(|(v, n, _)| (is_video, lower.as_str()) < (*v, n.as_str()))
+            .unwrap_or(self.items.len());
+        if pos < self.limit {
+            if self.items.len() == self.limit {
+                self.items.pop();
+            }
+            self.items.insert(pos, (is_video, lower, path()));
+        }
+    }
+
+    fn into_paths(self) -> Vec<PathBuf> {
+        self.items.into_iter().map(|(_, _, path)| path).collect()
+    }
+}
+
+/// One directory's immediate media count, up to `limit` mosaic paths, and
+/// optionally its browseable subfolders sorted by name.
+fn scan_dir_for_mosaic(
     dir: &Path,
     extra_ignore: &[String],
-) -> (Vec<(PathBuf, MediaKind)>, Vec<PathBuf>) {
-    let mut media = Vec::new();
+    limit: usize,
+    collect_subdirs: bool,
+) -> (usize, Vec<PathBuf>, Vec<PathBuf>) {
+    let mut media_count = 0;
+    let mut top = TopMosaic::new(limit);
     let mut subdirs = Vec::new();
     let Ok(entries) = fs::read_dir(dir) else {
-        return (media, subdirs);
+        return (0, Vec::new(), subdirs);
     };
     for entry in entries.flatten() {
-        let path = entry.path();
-        if is_hidden(&path) {
+        let name_os = entry.file_name();
+        let name_path = Path::new(&name_os);
+        if is_hidden(name_path) {
             continue;
         }
         let Ok(kind) = entry.file_type() else {
             continue;
         };
         if kind.is_dir() {
-            if !skip_dir(&path, extra_ignore) && !is_package(&path) {
-                subdirs.push(path);
+            if collect_subdirs {
+                let path = entry.path();
+                if !skip_dir(&path, extra_ignore) && !is_package(&path) {
+                    subdirs.push(path);
+                }
             }
-        } else if let Some(media_kind) = media_kind(&path) {
-            if kind.is_file() || (kind.is_symlink() && path.is_file()) {
-                media.push((path, media_kind));
+        } else if let Some(kind_media) = media_kind(name_path) {
+            if kind.is_file() || (kind.is_symlink() && entry.path().is_file()) {
+                media_count += 1;
+                let name = name_os.to_str().unwrap_or("");
+                top.consider(kind_media == MediaKind::Video, name, || entry.path());
             }
         }
     }
     subdirs.sort_by_cached_key(|p| folder_name(p).unwrap_or("").to_lowercase());
-    (media, subdirs)
+    (media_count, top.into_paths(), subdirs)
 }
 
 fn count_immediate_media(dir: &Path) -> usize {
@@ -299,8 +350,11 @@ mod tests {
     use std::path::PathBuf;
 
     fn temp_tree() -> PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "rusty-scan-count-{}",
+            "rusty-scan-count-{}-{id}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -387,6 +441,56 @@ mod tests {
             .iter()
             .any(|entry| entry.path() == dir.join("linked.jpg")));
         assert_eq!(listing_stamp(&dir, true, &ignore), stamp_entries(&entries));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn browse_listing_skips_directory_symlinks_like_tree_and_counts() {
+        use std::os::unix::fs::symlink;
+
+        let dir = temp_tree();
+        symlink(dir.join("pics"), dir.join("linked-dir")).unwrap();
+        symlink(dir.join("pics/a.jpg"), dir.join("linked.jpg")).unwrap();
+        let ignore = crate::media::default_ignore_list();
+
+        let entries = scan_browse(&dir, &ignore);
+        let folders: Vec<_> = entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Folder(f) => Some(f.path.clone()),
+                Entry::Media(_) => None,
+            })
+            .collect();
+        assert!(!folders.contains(&dir.join("linked-dir")));
+        assert_eq!(folders, crate::media::list_subfolders(&dir, &ignore));
+        assert!(entries.iter().any(|e| e.path() == dir.join("linked.jpg")));
+        assert_eq!(listing_stamp(&dir, false, &ignore), stamp_entries(&entries));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn mosaic_prefers_photos_by_name_and_tops_up_from_subfolders() {
+        let dir = temp_tree();
+        fs::create_dir_all(dir.join("album/sub")).unwrap();
+        for f in [
+            "album/z.jpg",
+            "album/A.mov",
+            "album/b.jpg",
+            "album/sub/d.jpg",
+            "album/sub/c.jpg",
+            "album/sub/e.mov",
+        ] {
+            fs::write(dir.join(f), []).unwrap();
+        }
+        let peek = peek_folder(&dir.join("album"), &[]);
+        let names: Vec<_> = peek
+            .mosaic
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(peek.media_count, 3);
+        assert_eq!(names, ["b.jpg", "z.jpg", "A.mov", "c.jpg"]);
         let _ = fs::remove_dir_all(dir);
     }
 }

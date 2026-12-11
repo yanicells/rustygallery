@@ -138,4 +138,17 @@ mod tests {
         h.forget_visit(Path::new("/Family"));
         assert_eq!(h.back(at("/Trips/Japan", 0.0)), Some(at("/Trips", 0.0)));
     }
+
+    #[test]
+    fn clicking_the_current_outside_pin_records_nothing() {
+        let mut h = History::default();
+        let family = ViewEntry {
+            visit: Some("/Family".into()),
+            ..at("/Family", 0.0)
+        };
+        push(&mut h, at("/Trips", 0.0), "/Family");
+        assert!(!h.push(family, Path::new("/Trips"), Path::new("/Family")));
+        assert_eq!(h.back(at("/Family", 0.0)), Some(at("/Trips", 0.0)));
+        assert!(!h.can_back());
+    }
 }

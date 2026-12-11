@@ -123,10 +123,10 @@ pub(crate) fn is_media_path(path: &Path) -> bool {
 }
 
 pub(super) fn media_kind(path: &Path) -> Option<MediaKind> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    if IMAGE_EXTS.iter().any(|e| *e == ext) {
+    let ext = path.extension()?.to_str()?;
+    if IMAGE_EXTS.iter().any(|e| ext.eq_ignore_ascii_case(e)) {
         Some(MediaKind::Image)
-    } else if VIDEO_EXTS.iter().any(|e| *e == ext) {
+    } else if VIDEO_EXTS.iter().any(|e| ext.eq_ignore_ascii_case(e)) {
         Some(MediaKind::Video)
     } else {
         None

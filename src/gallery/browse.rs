@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{point, px, Context, Pixels, Point, Window};
 
+use super::sidebar::PlaceState;
 use super::{Gallery, HistoryBack, HistoryForward};
 
 mod counts;
@@ -70,6 +71,20 @@ impl BrowseState {
     }
 }
 
+/// Resolve the single lit sidebar row: visited pin, else library root, else tree row.
+fn lit_row_for(root: &Path, folder: &Path, visit: Option<&Path>, saved: &[PathBuf]) -> LitRow {
+    if let Some(visit) = visit {
+        if let Some(index) = saved.iter().position(|p| p == visit) {
+            return LitRow::Pin(index);
+        }
+    }
+    if visit.is_none() && folder == root {
+        LitRow::Root
+    } else {
+        LitRow::Tree(folder.to_path_buf())
+    }
+}
+
 impl Gallery {
     /// Where crumbs start and `⌘↑` stops: the visited pin or the library root.
     pub(crate) fn base(&self) -> &Path {
@@ -77,16 +92,12 @@ impl Gallery {
     }
 
     pub(crate) fn lit_row(&self) -> LitRow {
-        if let Some(visit) = &self.browse.visit {
-            if let Some(index) = self.prefs.saved.iter().position(|p| p == visit) {
-                return LitRow::Pin(index);
-            }
-        }
-        if self.browse.visit.is_none() && self.folder == self.root {
-            LitRow::Root
-        } else {
-            LitRow::Tree(self.folder.clone())
-        }
+        lit_row_for(
+            &self.root,
+            &self.folder,
+            self.browse.visit.as_deref(),
+            &self.prefs.saved,
+        )
     }
 
     fn current_view(&self) -> ViewEntry {
@@ -162,7 +173,7 @@ impl Gallery {
     /// A pin row click: inside the library it navigates (the tree lights);
     /// outside it is a visit that leaves the library and tree alone (D6).
     pub(crate) fn open_pin(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if !path.is_dir() {
+        if self.place(&path) != PlaceState::Ready {
             return;
         }
         if path.starts_with(&self.root) {
@@ -319,5 +330,25 @@ mod tests {
         state.pending_scroll = Some(PendingScroll { gen: 5, y: 120.0 });
         assert_eq!(state.take_scroll(5), Some(120.0));
         assert_eq!(state.take_scroll(5), None, "applied once");
+    }
+
+    #[test]
+    fn lit_row_picks_root_tree_or_visited_pin() {
+        let root = Path::new("/Trips");
+        let saved = vec![PathBuf::from("/Keepers"), PathBuf::from("/Family")];
+        assert_eq!(lit_row_for(root, root, None, &saved), LitRow::Root);
+        assert_eq!(
+            lit_row_for(root, Path::new("/Trips/Japan"), None, &saved),
+            LitRow::Tree("/Trips/Japan".into())
+        );
+        assert_eq!(
+            lit_row_for(
+                root,
+                Path::new("/Family/2024"),
+                Some(Path::new("/Family")),
+                &saved,
+            ),
+            LitRow::Pin(1)
+        );
     }
 }

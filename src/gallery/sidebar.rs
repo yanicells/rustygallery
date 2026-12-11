@@ -24,7 +24,7 @@ mod pins;
 mod places;
 mod tree;
 
-use places::PlaceState;
+pub(crate) use places::PlaceState;
 
 const FOOTER_H: f32 = 44.0;
 

@@ -112,6 +112,12 @@ pub(crate) fn recount(
     let mut out = Vec::new();
     for folder in dir.ancestors().take_while(|a| a.starts_with(root)) {
         let listing = list(folder, ignore);
+        // Drop cached descendants for subfolders that were deleted or moved out.
+        known.retain(|path, _| {
+            !path.starts_with(folder)
+                || path == folder
+                || listing.subdirs.iter().any(|sub| path.starts_with(sub))
+        });
         let mut total = listing.own;
         for sub in &listing.subdirs {
             let count = match known.get(sub) {
@@ -136,8 +142,11 @@ mod tests {
     use super::*;
 
     fn tree() -> PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "rusty-tree-{}",
+            "rusty-tree-{}-{id}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -275,6 +284,40 @@ mod tests {
             .collect();
         assert_eq!(names, ["Kyoto", "Nara"]);
         assert_eq!(list_subfolders(&dir, &[]).len(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn recount_prunes_removed_subfolders_from_known() {
+        let dir = tree();
+        let mut known: HashMap<_, _> = {
+            let mut out = Vec::new();
+            walk_counts(&dir, &[], &mut out);
+            out.into_iter().collect()
+        };
+        let kyoto = dir.join("Japan/Kyoto");
+        let temples = dir.join("Japan/Kyoto/Temples");
+        assert!(known.contains_key(&kyoto));
+        assert!(known.contains_key(&temples));
+
+        fs::remove_dir_all(&kyoto).unwrap();
+        recount(&dir.join("Japan"), &dir, &[], &mut known);
+        assert!(!known.contains_key(&kyoto));
+        assert!(!known.contains_key(&temples));
+        assert_eq!(
+            known[&dir.join("Japan")],
+            FolderCount {
+                media: 2,
+                videos: 1
+            }
+        );
+        assert_eq!(
+            known[&dir],
+            FolderCount {
+                media: 3,
+                videos: 1
+            }
+        );
         let _ = fs::remove_dir_all(dir);
     }
 }

@@ -829,6 +829,7 @@ impl Gallery {
         } else {
             self.prefs.saved.push(folder);
             self.prefs.save();
+            self.refresh_places(cx);
             cx.notify();
         }
     }
