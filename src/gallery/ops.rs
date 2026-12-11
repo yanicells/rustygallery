@@ -411,14 +411,12 @@ impl Gallery {
         self.dispose_video();
         match rename_with(&from, &new_name, &self.root, Collision::Fail) {
             Ok(dest) => {
-                self.show_toast(
-                    "Renamed",
-                    Some(vec![UndoItem::PutBack {
-                        from: dest.clone(),
-                        to: from,
-                    }]),
-                    cx,
-                );
+                let undo = vec![UndoItem::PutBack {
+                    from: dest.clone(),
+                    to: from,
+                }];
+                self.queue_recounts(&undo);
+                self.show_toast("Renamed", Some(undo), cx);
                 self.reload_listing(self.folder.clone(), dest, reopen, cx);
             }
             Err(FsError::Collision) => self.ask_rename_collision(from, new_name, reopen, cx),
