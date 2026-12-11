@@ -14,10 +14,7 @@ use crate::media::Entry;
 use crate::ui::{fit, icon, menu_item, menu_panel, menu_separator, text_tooltip, Icon, Theme};
 
 use super::places::PlaceState;
-use super::{digit_badge, row_base, section_header};
-
-/// Pins past the ninth have no digit.
-const DIGITS: usize = 9;
+use super::{row_base, section_header};
 
 fn pin_name(path: &Path) -> String {
     path.file_name()
@@ -54,22 +51,6 @@ impl Render for PinDrag {
 }
 
 impl Gallery {
-    /// The digit (1–9) a folder is pinned to, if any.
-    pub(crate) fn pin_digit(&self, path: &Path) -> Option<usize> {
-        self.prefs
-            .saved
-            .iter()
-            .take(DIGITS)
-            .position(|p| p == path)
-            .map(|i| i + 1)
-    }
-
-    /// A pin that is the library, holds it, or is the folder in view is inert:
-    /// its digit would move nothing (D15 b).
-    pub(crate) fn pin_inert(&self, path: &Path) -> bool {
-        self.root.starts_with(path) || self.folder == path
-    }
-
     /// What `+` pins: the focused folder tile, else the folder in view.
     fn pin_target(&self) -> PathBuf {
         match self.focused.and_then(|i| self.entries.get(i)) {
@@ -144,7 +125,8 @@ impl Gallery {
         let pins = self.prefs.saved.clone();
         let target = self.pin_target();
         let target_name = pin_name(&target);
-        let add_tip = if self.prefs.is_saved(&target) {
+        let pinned = self.prefs.is_saved(&target);
+        let add_tip = if pinned {
             format!("“{target_name}” is pinned")
         } else {
             format!("Pin “{target_name}”")
@@ -158,11 +140,18 @@ impl Gallery {
                 .items_center()
                 .justify_center()
                 .rounded(px(5.))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgba(t.hover)))
                 .tooltip(text_tooltip(add_tip))
-                .child(icon(Icon::Plus, 12., rgba(t.tx3)))
-                .on_click(cx.listener(|this, _, _, cx| this.pin_current(cx))),
+                .when(pinned, |s| {
+                    s.opacity(0.45)
+                        .cursor_default()
+                        .child(icon(Icon::Check, 12., rgba(t.tx3)))
+                })
+                .when(!pinned, |s| {
+                    s.cursor_pointer()
+                        .hover(|s| s.bg(rgba(t.hover)))
+                        .child(icon(Icon::Plus, 12., rgba(t.tx3)))
+                        .on_click(cx.listener(|this, _, _, cx| this.pin_current(cx)))
+                }),
         );
         let mut list = div().flex().flex_col().child(header);
         if pins.is_empty() {
@@ -194,15 +183,12 @@ impl Gallery {
         let name = pin_name(&path);
         let state = self.place(&path);
         let ready = state == PlaceState::Ready;
-        let digit = (i < DIGITS).then_some(i + 1);
-        let inert = !ready || self.pin_inert(&path);
         let glyph = match state {
             PlaceState::Ready => Icon::Folder,
             PlaceState::Offline => Icon::DriveSlash,
             PlaceState::Missing => Icon::FolderQuestion,
         };
-        let room =
-            self.sidebar.width - 16. - 9. - 15. - 6. - 9. - if digit.is_some() { 25. } else { 0. };
+        let room = self.sidebar.width - 16. - 9. - 15. - 6. - 9.;
         let (label, cut) = fit(
             window,
             &name.clone().into(),
@@ -241,11 +227,6 @@ impl Gallery {
                     )),
             )
             .child(div().flex_1().min_w_0().overflow_hidden().child(label))
-            .children(digit.map(|n| {
-                div()
-                    .when(!ready, |s| s.opacity(0.7))
-                    .child(digit_badge(n, inert, lit))
-            }))
             .on_drag(
                 drag,
                 |drag: &PinDrag, _: Point<Pixels>, _: &mut Window, cx: &mut App| {

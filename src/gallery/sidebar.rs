@@ -346,26 +346,6 @@ fn section_header(label: &'static str) -> gpui::Div {
         .child(label)
 }
 
-/// A pin digit badge: dashed when the pin is inert (D15).
-fn digit_badge(n: usize, inert: bool, lit: bool) -> impl IntoElement {
-    let t = Theme::current();
-    div()
-        .w(px(18.))
-        .h(px(16.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(4.))
-        .border_1()
-        .when(inert, |s| s.border_dashed().border_color(rgba(t.tx2)))
-        .when(!inert, |s| s.border_color(rgba(t.line2)))
-        .text_size(px(10.))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(if lit { rgba(t.tx2) } else { rgba(t.tx3) })
-        .child(n.to_string())
-}
-
 /// The bg of a sidebar row: lit, hovered or plain.
 fn row_base(id: impl Into<gpui::ElementId>, lit: bool) -> gpui::Stateful<gpui::Div> {
     let t = Theme::current();
