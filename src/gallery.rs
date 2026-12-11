@@ -1305,6 +1305,11 @@ impl Gallery {
             .collect::<Vec<_>>()
             .join("\n");
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        let done = match paths.len() {
+            1 => "Copied path".to_string(),
+            n => format!("Copied {n} paths"),
+        };
+        self.show_toast(done, None, cx);
     }
 
     fn entry_file_name(entry: &Entry) -> String {
