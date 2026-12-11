@@ -362,11 +362,17 @@ impl Gallery {
             match mode {
                 ViewMode::Fit => img(frame)
                     .id(("full-pause", modified))
+                    .absolute()
+                    .top_0()
+                    .left_0()
                     .size_full()
                     .object_fit(ObjectFit::Contain)
                     .into_any_element(),
                 ViewMode::Fill => img(frame)
                     .id(("full-pause-fill", modified))
+                    .absolute()
+                    .top_0()
+                    .left_0()
                     .size_full()
                     .object_fit(ObjectFit::Cover)
                     .into_any_element(),
@@ -384,12 +390,18 @@ impl Gallery {
                 ViewMode::Fit => img(source)
                     .with_fallback(preview_unavailable)
                     .id(("full", modified))
+                    .absolute()
+                    .top_0()
+                    .left_0()
                     .size_full()
                     .object_fit(ObjectFit::Contain)
                     .into_any_element(),
                 ViewMode::Fill => img(source)
                     .with_fallback(preview_unavailable)
                     .id(("full-fill", modified))
+                    .absolute()
+                    .top_0()
+                    .left_0()
                     .size_full()
                     .object_fit(ObjectFit::Cover)
                     .into_any_element(),
@@ -404,6 +416,9 @@ impl Gallery {
                 }
             }
         };
+        // Fit/Fill images are absolute so their 100% size resolves against the
+        // frame's final box. As block children, GPUI's intrinsic aspect ratio
+        // won and Fit filled the width, cropping portrait and square images.
         let frame = match mode {
             ViewMode::Actual => div().absolute().left(pan.x).top(pan.y).child(image),
             _ => div()

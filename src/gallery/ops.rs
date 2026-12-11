@@ -73,6 +73,18 @@ fn dest_is_here(kind: &PendingKind, folder: &Path) -> bool {
     }
 }
 
+/// Toast text after a trash. Names a single file so a wrong target is
+/// obvious while Undo is offered; otherwise gives the count.
+fn trash_message(done: &[UndoItem]) -> String {
+    match done {
+        [UndoItem::PutBack { to, .. }] => format!(
+            "Moved \"{}\" to Trash",
+            to.file_name().unwrap_or_default().to_string_lossy()
+        ),
+        _ => format!("Moved {} items to Trash", done.len()),
+    }
+}
+
 fn job_message(kind: &PendingKind, n: usize) -> String {
     match kind {
         PendingKind::Move { .. } => format!("Moved {n} items"),
@@ -478,15 +490,8 @@ impl Gallery {
                 }
             }
         }
-        let n = done.len();
-        self.finish_job(
-            done,
-            folder,
-            next,
-            reopen,
-            format!("Moved {n} items to Trash"),
-            cx,
-        );
+        let text = trash_message(&done);
+        self.finish_job(done, folder, next, reopen, text, cx);
     }
 
     pub(super) fn duplicate_selected(
@@ -706,5 +711,29 @@ impl Gallery {
         }
         let focus = last.unwrap_or_else(|| self.folder.clone());
         self.reload_listing(self.folder.clone(), focus, false, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{trash_message, UndoItem};
+
+    #[test]
+    fn trash_toast_names_one_file_and_counts_several() {
+        let put_back = |name: &str| UndoItem::PutBack {
+            from: PathBuf::from("/Trash").join(name),
+            to: PathBuf::from("/photos").join(name),
+        };
+        assert_eq!(
+            trash_message(&[put_back("a.jpg")]),
+            "Moved \"a.jpg\" to Trash"
+        );
+        assert_eq!(
+            trash_message(&[put_back("a.jpg"), put_back("b.jpg")]),
+            "Moved 2 items to Trash"
+        );
+        assert_eq!(trash_message(&[]), "Moved 0 items to Trash");
     }
 }

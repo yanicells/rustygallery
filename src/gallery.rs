@@ -476,8 +476,9 @@ impl Gallery {
         };
         self.dispose_video();
         self.focused = Some(index);
+        // Opening is not selecting: a leftover check would outlive the viewer
+        // and become the target of the next trash or move.
         self.checked.clear();
-        self.checked.insert(index);
         self.anchor = Some(index);
         match entry {
             Entry::Folder(folder) => {
@@ -596,7 +597,12 @@ impl Gallery {
         } else {
             (cur + delta).clamp(0, len - 1)
         };
-        self.focused = Some(vis[next as usize]);
+        let index = vis[next as usize];
+        // Plain arrow movement replaces the selection, as in Finder, so item
+        // actions never hit a tile the user has moved away from.
+        self.checked.clear();
+        self.focused = Some(index);
+        self.anchor = Some(index);
         self.grid_focus = None;
         cx.notify();
     }
@@ -1179,40 +1185,38 @@ impl Gallery {
         cx.notify();
     }
 
+    fn entry_path(&self, i: usize) -> Option<PathBuf> {
+        self.entries.get(i).map(|e| e.path().to_path_buf())
+    }
+
     fn action_paths(&self) -> Vec<PathBuf> {
-        let idxs = if !self.checked.is_empty() {
-            self.checked.iter().copied().collect()
-        } else if let Some(i) = self.selected.or(self.focused) {
-            vec![i]
-        } else {
-            Vec::new()
-        };
-        idxs.into_iter()
-            .filter_map(|i| self.entries.get(i).map(|e| e.path().to_path_buf()))
+        action_targets(self.selected, &self.checked, self.focused)
+            .into_iter()
+            .filter_map(|i| self.entry_path(i))
             .collect()
     }
 
+    /// The one path Reveal in Finder shows. Unlike `action_targets`, it
+    /// prefers the focused item when it sits inside the selection, so Finder
+    /// lands on what the user is looking at.
     fn reveal_target(&self) -> PathBuf {
+        if let Some(path) = self.selected.and_then(|i| self.entry_path(i)) {
+            return path;
+        }
         if !self.checked.is_empty() {
-            if let Some(f) = self.focused {
-                if self.checked.contains(&f) {
-                    if let Some(path) = self.entries.get(f).map(|e| e.path().to_path_buf()) {
-                        return path;
-                    }
-                }
-            }
             if let Some(path) = self
-                .checked
-                .iter()
-                .find_map(|&i| self.entries.get(i).map(|e| e.path().to_path_buf()))
+                .focused
+                .filter(|f| self.checked.contains(f))
+                .and_then(|f| self.entry_path(f))
             {
                 return path;
             }
-        }
-        if let Some(i) = self.selected.or(self.focused) {
-            if let Some(path) = self.entries.get(i).map(|e| e.path().to_path_buf()) {
+            if let Some(path) = self.checked.iter().find_map(|&i| self.entry_path(i)) {
                 return path;
             }
+        }
+        if let Some(path) = self.focused.and_then(|i| self.entry_path(i)) {
+            return path;
         }
         self.folder.clone()
     }
@@ -1489,6 +1493,20 @@ impl Gallery {
     }
 }
 
+/// Indices that item actions (trash, move, copy, cut, duplicate) apply to:
+/// the item open in the viewer, else the explicit selection, else the focus.
+fn action_targets(
+    open: Option<usize>,
+    checked: &BTreeSet<usize>,
+    focused: Option<usize>,
+) -> Vec<usize> {
+    match open {
+        Some(i) => vec![i],
+        None if !checked.is_empty() => checked.iter().copied().collect(),
+        None => focused.into_iter().collect(),
+    }
+}
+
 fn range_select(visible: &[usize], anchor: usize, to: usize) -> Vec<usize> {
     let a = visible.iter().position(|&i| i == anchor).unwrap_or(0);
     let b = visible.iter().position(|&i| i == to).unwrap_or(0);
@@ -1498,8 +1516,20 @@ fn range_select(visible: &[usize], anchor: usize, to: usize) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{range_select, ReloadOpen};
+    use std::collections::BTreeSet;
+
+    use super::{action_targets, range_select, ReloadOpen};
     use crate::media::MediaKind;
+
+    #[test]
+    fn item_actions_target_the_open_item_then_the_selection_then_focus() {
+        let checked: BTreeSet<usize> = [1, 4].into_iter().collect();
+        let none = BTreeSet::new();
+        assert_eq!(action_targets(Some(7), &checked, Some(4)), vec![7]);
+        assert_eq!(action_targets(None, &checked, Some(9)), vec![1, 4]);
+        assert_eq!(action_targets(None, &none, Some(9)), vec![9]);
+        assert!(action_targets(None, &none, None).is_empty());
+    }
 
     #[test]
     fn only_explicit_reloads_open_videos_with_the_system_preference() {
