@@ -179,7 +179,12 @@ pub fn start(folder: PathBuf, cx: &mut App) {
         },
     ]);
 
-    let title = format!("gallery — {}", folder.display());
+    let opened = std::env::args().nth(1).is_some() || Prefs::load().seen_open;
+    let title = if opened {
+        format!("rusty gallery — {}", folder.display())
+    } else {
+        "rusty gallery".to_string()
+    };
     let bounds = restore_bounds(cx);
 
     let handle = cx

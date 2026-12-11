@@ -12,9 +12,9 @@ impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Theme::set_current(Theme::resolve(&self.prefs.theme, window.appearance()));
         if self.first_launch() {
-            window.set_window_title("rusty");
+            window.set_window_title("rusty gallery");
         } else {
-            window.set_window_title(&format!("rusty — {}", self.folder.display()));
+            window.set_window_title(&format!("rusty gallery — {}", self.folder.display()));
         }
         self.settle_sidebar(window);
 

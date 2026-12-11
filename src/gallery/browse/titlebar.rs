@@ -96,15 +96,6 @@ impl Gallery {
                         })),
                 )
             })
-            .when(first_launch, |s| {
-                s.child(
-                    div()
-                        .ml(px(4.))
-                        .text_size(px(13.5))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("rusty"),
-                )
-            })
             .when(!first_launch, |s| {
                 s.child(
                     icon_button("back", Icon::ChevronLeft, self.can_go_back(), "Back ⌘[")
