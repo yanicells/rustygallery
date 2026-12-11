@@ -92,6 +92,11 @@ impl SeekChase {
         self.ended
     }
 
+    #[allow(dead_code)]
+    pub(super) fn clear_ended(&mut self) {
+        self.ended = false;
+    }
+
     /// Starts a drag unless one is running. True when it just started.
     pub(super) fn begin_scrub(&mut self, playing: bool) -> bool {
         let first = self.scrub_resume.is_none();
