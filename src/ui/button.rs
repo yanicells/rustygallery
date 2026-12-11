@@ -56,7 +56,7 @@ pub fn seg<T: 'static>(
     active: bool,
     cx: &Context<T>,
     on_click: impl Fn(&mut T, &ClickEvent, &mut Window, &mut Context<T>) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<gpui::Div> {
     let t = Theme::current();
     div()
         .id(id.into())

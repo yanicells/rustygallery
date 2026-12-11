@@ -564,8 +564,10 @@ mod tests {
                 ]
             );
             let stage = KeyBindingContextPredicate::parse("Stage").unwrap();
-            assert!(bindings.iter().any(|b| b.predicate().as_deref() == Some(&stage)
-                && b.action().name() == "gallery::ToggleFullscreen"));
+            assert!(bindings
+                .iter()
+                .any(|b| b.predicate().as_deref() == Some(&stage)
+                    && b.action().name() == "gallery::ToggleFullscreen"));
         }
     }
 

@@ -2,11 +2,11 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     canvas, div, img, point, prelude::*, px, relative, rgb, Bounds, Context, ImageSource,
-    MouseButton, ObjectFit, Pixels, Window,
+    MouseButton, ObjectFit, Pixels, SharedString, Window,
 };
 
 use crate::media::{is_animated, Entry, MediaKind};
-use crate::ui::{seg, segmented, Theme};
+use crate::ui::{icon, seg, segmented, text_tooltip, Icon, Theme};
 
 use super::exif::read_exif;
 use super::viewer::ViewMode;
@@ -24,15 +24,6 @@ impl Gallery {
                 (self.entry_visible(e) && matches!(e, Entry::Media(_))).then_some(i)
             })
             .collect()
-    }
-
-    /// "3 / 120": place among the media shown in the current listing.
-    pub(super) fn media_position(&self, current: usize) -> String {
-        let imgs = self.visible_image_indices();
-        let Some(pos) = imgs.iter().position(|&i| i == current) else {
-            return String::new();
-        };
-        format!("{} / {}", pos + 1, imgs.len())
     }
 
     /// "5 of 32": the Stage subtitle and status-pill format (D10).
@@ -97,7 +88,7 @@ impl Gallery {
         let mode = self.viewer.mode;
         let animated = is_animated(&item.path);
         let starred = self.is_favorite(&item.path);
-        let mut meta = self.media_position(index);
+        let mut meta = self.stage_position(index);
         if (zoom - 1.0).abs() > 0.01 {
             meta.push_str(&format!("  ·  {:.0}%", zoom * 100.0));
         }
@@ -107,9 +98,9 @@ impl Gallery {
         let strip = self.filmstrip_indices(index);
         let exif = self.viewer.exif.then(|| read_exif(&item.path));
         let hint = if animated {
-            "← → browse  ·  Space pause  ·  I info  ·  Esc back"
+            "← → previous / next  ·  Space pause  ·  I info  ·  F full screen  ·  Esc back to grid"
         } else {
-            "← → browse  ·  I info  ·  [ ] rotate  ·  F11 full screen  ·  Esc back"
+            "← → previous / next  ·  scroll to zoom  ·  I info  ·  F full screen  ·  Esc back to grid"
         };
 
         div()
@@ -188,10 +179,22 @@ impl Gallery {
             .into_any_element()
     }
 
+    /// Where Esc lands, for the Stage's back pill: the folder in view.
+    pub(super) fn stage_back_label(&self) -> SharedString {
+        self.folder
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Back".into())
+            .into()
+    }
+
+    /// The photo Stage's top bar, laid out like the player's: the back pill
+    /// (clear of the traffic lights) and the title on the left, the photo's
+    /// controls on the right, each with its key in the tooltip.
     #[allow(clippy::too_many_arguments)]
     fn render_lightbox_header(
         &self,
-        name: &gpui::SharedString,
+        name: &SharedString,
         meta: &str,
         slideshow: bool,
         fullscreen: bool,
@@ -205,7 +208,8 @@ impl Gallery {
             .flex_wrap()
             .items_center()
             .justify_between()
-            .px_4()
+            .pl(px(if fullscreen { 16. } else { 80. }))
+            .pr_4()
             .py_2()
             .gap_x_3()
             .gap_y_2()
@@ -218,12 +222,39 @@ impl Gallery {
                     .flex_1()
                     .child(
                         div()
+                            .id("lightbox-back")
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(px(2.))
+                            .h(px(28.))
+                            .pl(px(6.))
+                            .pr(px(11.))
+                            .rounded(px(8.))
+                            .bg(rgb(t.btn))
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(t.btn_text))
+                            .whitespace_nowrap()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(t.btn_hover)))
+                            .child(icon(Icon::ChevronLeft, 15., rgb(t.btn_text)))
+                            .child(self.stage_back_label())
+                            .tooltip(text_tooltip("Back to grid (Esc)"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_stage(cx);
+                            })),
+                    )
+                    .child(
+                        div()
                             .id("lightbox-name")
                             .text_sm()
-                            .text_color(rgb(t.accent_soft))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(t.text))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .cursor_pointer()
+                            .tooltip(text_tooltip("Rename (R)"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.rename_focused(&super::RenameFocused, window, cx);
                             }))
@@ -244,114 +275,128 @@ impl Gallery {
                     .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .child(segmented().child(seg(
-                        "star-btn",
-                        if starred { "★ Starred" } else { "☆ Star" },
-                        starred,
-                        cx,
-                        |this, _, window, cx| this.toggle_star(&ToggleStar, window, cx),
-                    )))
                     .child(
-                        segmented()
-                            .child(seg(
-                                "fit-btn",
-                                "Fit",
-                                mode == ViewMode::Fit,
+                        segmented().child(
+                            seg(
+                                "star-btn",
+                                if starred { "★ Starred" } else { "☆ Star" },
+                                starred,
                                 cx,
-                                |this, _, window, cx| this.view_fit(&ViewFit, window, cx),
-                            ))
-                            .child(seg(
-                                "fill-btn",
-                                "Fill",
-                                mode == ViewMode::Fill,
-                                cx,
-                                |this, _, window, cx| this.view_fill(&ViewFill, window, cx),
-                            ))
-                            .child(seg(
-                                "actual-btn",
-                                "100%",
-                                mode == ViewMode::Actual,
-                                cx,
-                                |this, _, window, cx| this.view_actual(&ViewActual, window, cx),
-                            )),
+                                |this, _, window, cx| this.toggle_star(&ToggleStar, window, cx),
+                            )
+                            .tooltip(text_tooltip("Star (⌘⇧S)")),
+                        ),
                     )
                     .child(
                         segmented()
-                            .child(seg("rot-l-btn", "↺", false, cx, |this, _, window, cx| {
-                                this.rotate_left(&RotateLeft, window, cx)
-                            }))
-                            .child(seg("rot-r-btn", "↻", false, cx, |this, _, window, cx| {
-                                this.rotate_right(&RotateRight, window, cx)
-                            })),
+                            .child(
+                                seg(
+                                    "fit-btn",
+                                    "Fit",
+                                    mode == ViewMode::Fit,
+                                    cx,
+                                    |this, _, window, cx| this.view_fit(&ViewFit, window, cx),
+                                )
+                                .tooltip(text_tooltip("Zoom to Fit (0)")),
+                            )
+                            .child(
+                                seg(
+                                    "fill-btn",
+                                    "Fill",
+                                    mode == ViewMode::Fill,
+                                    cx,
+                                    |this, _, window, cx| this.view_fill(&ViewFill, window, cx),
+                                )
+                                .tooltip(text_tooltip("Fill the window")),
+                            )
+                            .child(
+                                seg(
+                                    "actual-btn",
+                                    "100%",
+                                    mode == ViewMode::Actual,
+                                    cx,
+                                    |this, _, window, cx| this.view_actual(&ViewActual, window, cx),
+                                )
+                                .tooltip(text_tooltip("Actual Size")),
+                            ),
                     )
                     .child(
                         segmented()
-                            .child(seg(
-                                "reveal-btn",
-                                "Reveal",
-                                false,
-                                cx,
-                                |this, _, window, cx| {
+                            .child(
+                                seg("rot-l-btn", "↺", false, cx, |this, _, window, cx| {
+                                    this.rotate_left(&RotateLeft, window, cx)
+                                })
+                                .tooltip(text_tooltip("Rotate Left ([)")),
+                            )
+                            .child(
+                                seg("rot-r-btn", "↻", false, cx, |this, _, window, cx| {
+                                    this.rotate_right(&RotateRight, window, cx)
+                                })
+                                .tooltip(text_tooltip("Rotate Right (])")),
+                            ),
+                    )
+                    .child(
+                        segmented()
+                            .child(
+                                seg("reveal-btn", "Reveal", false, cx, |this, _, window, cx| {
                                     this.reveal_in_finder(&RevealInFinder, window, cx);
-                                },
-                            ))
-                            .child(seg(
-                                "copy-path-btn",
-                                "Copy path",
-                                false,
-                                cx,
-                                |this, _, window, cx| {
-                                    this.copy_path(&CopyPath, window, cx);
-                                },
-                            ))
-                            .child(seg(
-                                "trash-btn",
-                                "Trash",
-                                false,
-                                cx,
-                                |this, _, window, cx| {
+                                })
+                                .tooltip(text_tooltip("Reveal in Finder (⌘R)")),
+                            )
+                            .child(
+                                seg(
+                                    "copy-path-btn",
+                                    "Copy path",
+                                    false,
+                                    cx,
+                                    |this, _, window, cx| {
+                                        this.copy_path(&CopyPath, window, cx);
+                                    },
+                                )
+                                .tooltip(text_tooltip("Copy Path (⌘⇧C)")),
+                            )
+                            .child(
+                                seg("trash-btn", "Trash", false, cx, |this, _, window, cx| {
                                     this.move_to_trash(&MoveToTrash, window, cx);
-                                },
-                            )),
+                                })
+                                .tooltip(text_tooltip("Move to Trash (⌘⌫)")),
+                            ),
                     )
                     .child(
                         segmented()
-                            .child(seg(
-                                "slide-btn",
-                                if slideshow {
-                                    "Stop slideshow"
-                                } else {
-                                    "Slideshow"
-                                },
-                                slideshow,
-                                cx,
-                                |this, _, window, cx| {
-                                    this.toggle_slideshow(&ToggleSlideshow, window, cx);
-                                },
-                            ))
-                            .child(seg(
-                                "full-btn",
-                                if fullscreen {
-                                    "Exit full screen"
-                                } else {
-                                    "Full screen"
-                                },
-                                fullscreen,
-                                cx,
-                                |this, _, window, cx| {
-                                    this.toggle_fullscreen(&ToggleFullscreen, window, cx);
-                                },
-                            )),
-                    )
-                    .child(segmented().child(seg(
-                        "close-btn",
-                        "Close",
-                        false,
-                        cx,
-                        |this, _, _, cx| {
-                            this.close_stage(cx);
-                        },
-                    ))),
+                            .child(
+                                seg(
+                                    "slide-btn",
+                                    if slideshow {
+                                        "Stop slideshow"
+                                    } else {
+                                        "Slideshow"
+                                    },
+                                    slideshow,
+                                    cx,
+                                    |this, _, window, cx| {
+                                        this.toggle_slideshow(&ToggleSlideshow, window, cx);
+                                    },
+                                )
+                                .tooltip(text_tooltip("Slideshow (S)")),
+                            )
+                            .child(
+                                seg(
+                                    "full-btn",
+                                    if fullscreen {
+                                        "Exit full screen"
+                                    } else {
+                                        "Full screen"
+                                    },
+                                    fullscreen,
+                                    cx,
+                                    |this, _, window, cx| {
+                                        this.toggle_fullscreen(&ToggleFullscreen, window, cx);
+                                    },
+                                )
+                                .tooltip(text_tooltip("Full Screen (F)")),
+                            ),
+                    ),
             )
     }
 

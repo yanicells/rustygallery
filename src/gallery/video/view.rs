@@ -266,12 +266,7 @@ impl Gallery {
         let starred = self.is_favorite(&item.path);
         let fullscreen = window.is_fullscreen();
         let left_inset = if fullscreen { 14.0 } else { 80.0 };
-        let back: SharedString = self
-            .folder
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "Back".into())
-            .into();
+        let back = self.stage_back_label();
         div()
             .id("video-top")
             .occlude()
