@@ -18,6 +18,7 @@ use tray_icon::{
 };
 
 use super::shell::{update_gallery, Shell};
+use super::test_mode;
 use crate::media::preview_jpeg;
 use crate::prefs::Prefs;
 
@@ -114,19 +115,19 @@ fn dispatch(id: &str, handle: WindowHandle<Shell>, cx: &mut App, ui: &Rc<RefCell
                 cx.hide();
             } else {
                 ui.borrow_mut().set_hidden(false);
-                cx.activate(true);
+                test_mode::activate(cx);
                 let _ = update_gallery(handle, cx, |gallery, window, cx| {
                     gallery.show_playback(cx);
-                    window.activate_window();
+                    test_mode::activate_window(window);
                 });
             }
         }
         "folder" => {
             ui.borrow_mut().set_hidden(false);
-            cx.activate(true);
+            test_mode::activate(cx);
             let _ = update_gallery(handle, cx, |gallery, window, cx| {
                 gallery.show_playback(cx);
-                window.activate_window();
+                test_mode::activate_window(window);
                 gallery.pick_folder(cx);
             });
         }
@@ -136,10 +137,10 @@ fn dispatch(id: &str, handle: WindowHandle<Shell>, cx: &mut App, ui: &Rc<RefCell
                 return;
             };
             ui.borrow_mut().set_hidden(false);
-            cx.activate(true);
+            test_mode::activate(cx);
             let _ = update_gallery(handle, cx, |gallery, window, cx| {
                 gallery.show_playback(cx);
-                window.activate_window();
+                test_mode::activate_window(window);
                 gallery.tray_open_path(path, cx);
             });
         }
@@ -168,10 +169,10 @@ fn dispatch(id: &str, handle: WindowHandle<Shell>, cx: &mut App, ui: &Rc<RefCell
             }
             drop(state);
             ui.borrow_mut().set_hidden(false);
-            cx.activate(true);
+            test_mode::activate(cx);
             let _ = update_gallery(handle, cx, |gallery, window, cx| {
                 gallery.show_playback(cx);
-                window.activate_window();
+                test_mode::activate_window(window);
                 gallery.tray_open_path(path, cx);
             });
         }

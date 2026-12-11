@@ -252,7 +252,18 @@ fn parse(text: &str) -> Result<Vec<KeyBinding>, ()> {
 }
 
 fn binding(keys: &str, context: Option<&str>, action: &str) -> Option<KeyBinding> {
-    let action: Box<dyn Action> = match action {
+    let action = action_named(action)?;
+    let predicate = context
+        .map(KeyBindingContextPredicate::parse)
+        .transpose()
+        .ok()?
+        .map(Into::into);
+    KeyBinding::load(keys, action, predicate, false, None, &DummyKeyboardMapper).ok()
+}
+
+/// The action a keys.txt line names, e.g. `MoveRight`.
+pub(super) fn action_named(name: &str) -> Option<Box<dyn Action>> {
+    Some(match name {
         "Quit" => Box::new(Quit),
         "OpenFolder" => Box::new(OpenFolder),
         "GoUp" => Box::new(GoUp),
@@ -333,13 +344,7 @@ fn binding(keys: &str, context: Option<&str>, action: &str) -> Option<KeyBinding
         "PageUp" => Box::new(PageUp),
         "PageDown" => Box::new(PageDown),
         _ => return None,
-    };
-    let predicate = context
-        .map(KeyBindingContextPredicate::parse)
-        .transpose()
-        .ok()?
-        .map(Into::into);
-    KeyBinding::load(keys, action, predicate, false, None, &DummyKeyboardMapper).ok()
+    })
 }
 
 #[cfg(test)]

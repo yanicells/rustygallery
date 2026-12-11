@@ -58,7 +58,12 @@ impl Default for Prefs {
 }
 
 impl Prefs {
+    /// Where prefs, keys.txt and the counts cache live. `GALLERY_SUPPORT_DIR`
+    /// overrides it so test runs never touch the owner's real settings.
     pub(crate) fn support_dir() -> PathBuf {
+        if let Some(dir) = std::env::var_os("GALLERY_SUPPORT_DIR").filter(|d| !d.is_empty()) {
+            return PathBuf::from(dir);
+        }
         if let Some(home) = std::env::var_os("HOME") {
             return PathBuf::from(home)
                 .join("Library")
