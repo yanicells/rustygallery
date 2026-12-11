@@ -31,6 +31,7 @@ mod name;
 mod ops;
 mod preview;
 mod search;
+mod shortcuts;
 mod sidebar;
 mod sort;
 mod toast;
@@ -126,6 +127,7 @@ actions!(
         VideoVolumeUp,
         VideoVolumeDown,
         About,
+        ToggleShortcuts,
         ToggleSidebar,
         SidebarTab,
         HistoryBack,
@@ -227,6 +229,7 @@ pub struct Gallery {
     watch_stamp: Option<u64>,
     drop_hint: Option<DropHint>,
     about_open: bool,
+    shortcuts_open: bool,
     browse: BrowseState,
     sidebar: SidebarState,
     _bounds: Option<Subscription>,
@@ -305,6 +308,7 @@ impl Gallery {
             watch_stamp: None,
             drop_hint: None,
             about_open: false,
+            shortcuts_open: false,
             browse: BrowseState::default(),
             sidebar,
             _bounds: None,
@@ -570,6 +574,10 @@ impl Gallery {
     }
 
     fn close_viewer(&mut self, _: &CloseViewer, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shortcuts_open {
+            self.close_shortcuts(cx);
+            return;
+        }
         if self.about_open {
             self.close_about(cx);
             return;

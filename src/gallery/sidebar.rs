@@ -17,7 +17,7 @@ use crate::ui::{
 };
 
 use super::browse::{drag_region, BrowseMenu};
-use super::{About, Gallery, SidebarTab, ToggleSidebar};
+use super::{Gallery, SidebarTab, ToggleShortcuts, ToggleSidebar};
 
 mod library;
 mod pins;
@@ -109,6 +109,7 @@ impl Gallery {
             || self.collision.is_some()
             || self.context.is_some()
             || self.about_open
+            || self.shortcuts_open
             || self.browse.menu.is_some();
         if busy || crate::app::full_keyboard_access() {
             cx.propagate();
@@ -249,9 +250,10 @@ impl Gallery {
                             })),
                     )
                     .child(
-                        icon_button("side-help", Icon::Help, true, "About rusty").on_click(
-                            cx.listener(|this, _, window, cx| this.show_about(&About, window, cx)),
-                        ),
+                        icon_button("side-help", Icon::Help, true, "Keyboard Shortcuts ?")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_shortcuts(&ToggleShortcuts, window, cx)
+                            })),
                     ),
             )
             .child(self.render_resize_handle(cx))

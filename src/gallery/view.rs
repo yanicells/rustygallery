@@ -28,14 +28,15 @@ impl Render for Gallery {
         let t = Theme::current();
         let video_stage = self.video_stage_up();
 
-        let key_context =
-            if self.selected_video_path().is_some() && !self.player_shortcuts_blocked() {
-                "Gallery Video"
-            } else if selected.is_none() {
-                "Gallery Browse"
-            } else {
-                "Gallery"
-            };
+        let key_context = if self.shortcuts_open {
+            "Gallery"
+        } else if self.selected_video_path().is_some() && !self.player_shortcuts_blocked() {
+            "Gallery Video"
+        } else if selected.is_none() {
+            "Gallery Browse"
+        } else {
+            "Gallery"
+        };
 
         let root = div()
             .id("gallery")
@@ -68,6 +69,7 @@ impl Render for Gallery {
             .on_action(cx.listener(Self::cycle_theme))
             .on_action(cx.listener(Self::toggle_video_pref))
             .on_action(cx.listener(Self::show_about))
+            .on_action(cx.listener(Self::toggle_shortcuts))
             .on_action(cx.listener(Self::toggle_search))
             .on_action(cx.listener(Self::reveal_in_finder))
             .on_action(cx.listener(Self::copy_path))
@@ -174,6 +176,7 @@ impl Render for Gallery {
             s.child(self.render_browse_menu(menu, window, cx))
         })
         .when(self.toast.is_some(), |s| s.child(self.render_toast(cx)))
+        .when(self.shortcuts_open, |s| s.child(self.render_shortcuts(cx)))
         .when(self.about_open, |s| s.child(self.render_about(cx)))
     }
 }

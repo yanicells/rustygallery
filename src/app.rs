@@ -10,16 +10,16 @@ use crate::gallery::{
     DensityMedium, DensitySmall, Duplicate, FilterAll, FilterFavorites, FilterImages, FilterVideos,
     Gallery, GoUp, HistoryBack, HistoryForward, MoveTo, MoveToTrash, NewFolder, OpenFolder,
     PasteSelection, Quit, RenameFocused, ResetZoom, RevealInFinder, RotateLeft, RotateRight,
-    SelectAll, ToggleFlat, ToggleFullscreen, ToggleSaved, ToggleSearch, ToggleSidebar,
-    ToggleSlideshow, ToggleSortDir, ToggleStar, ToggleVideoPref, Undo, ViewActual, ViewFill,
-    ViewFit,
+    SelectAll, ToggleFlat, ToggleFullscreen, ToggleSaved, ToggleSearch, ToggleShortcuts,
+    ToggleSidebar, ToggleSlideshow, ToggleSortDir, ToggleStar, ToggleVideoPref, Undo, ViewActual,
+    ViewFill, ViewFit,
 };
 use crate::prefs::Prefs;
 use shell::Shell;
 
 #[cfg(target_os = "macos")]
 mod fullscreen;
-mod keys;
+pub(crate) mod keys;
 #[cfg(target_os = "macos")]
 mod minimize;
 mod shell;
@@ -176,6 +176,10 @@ pub fn start(folder: PathBuf, cx: &mut App) {
                 MenuItem::action("Rotate Left", RotateLeft),
                 MenuItem::action("Rotate Right", RotateRight),
             ],
+        },
+        Menu {
+            name: "Help".into(),
+            items: vec![MenuItem::action("Keyboard Shortcuts", ToggleShortcuts)],
         },
     ]);
 
