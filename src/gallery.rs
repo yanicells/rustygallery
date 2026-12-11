@@ -7,17 +7,17 @@ use std::{
 
 use gpui::{
     actions, prelude::*, Context, FocusHandle, Image, PathPromptOptions, Pixels, Point,
-    ScrollHandle, SharedString, Subscription, UniformListScrollHandle, Window,
+    ScrollHandle, Subscription, UniformListScrollHandle, Window,
 };
 
 use crate::media::{
     create_folder, scan_browse, scan_folder_recursive, stamp_entries, Entry, MediaKind,
 };
 use crate::prefs::Prefs;
-use crate::ui::SIDEBAR_W;
 
 mod about;
 mod assets;
+mod browse;
 mod collision;
 mod context;
 mod density;
@@ -31,22 +31,24 @@ mod name;
 mod ops;
 mod preview;
 mod search;
+mod sidebar;
 mod sort;
 mod toast;
-mod toolbar;
 mod video;
 mod view;
 mod viewer;
 mod watch;
 
+use browse::BrowseState;
 use density::Density;
 use loading::ThumbRequests;
 use ops::{Clip, CollisionAsk, Toast};
+use sidebar::SidebarState;
 use sort::SortKey;
 use video::{VideoClose, VideoViewState};
 use viewer::ViewerState;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Filter {
     All,
     Images,
@@ -114,11 +116,26 @@ actions!(
         VideoVolumeUp,
         VideoVolumeDown,
         About,
+        ToggleSidebar,
+        SidebarTab,
+        HistoryBack,
+        HistoryForward,
+        SelectAll,
+        ExtendLeft,
+        ExtendRight,
+        ExtendUp,
+        ExtendDown,
+        GoHome,
+        GoEnd,
+        PageUp,
+        PageDown,
     ]
 );
 
-pub(crate) const PAD: f32 = 20.0;
-pub(crate) const GAP: f32 = 12.0;
+/// Grid gutters (§3): 16 pt at the sides, 14 pt above, 6 pt between tiles.
+pub(crate) const PAD: f32 = 16.0;
+pub(crate) const PAD_TOP: f32 = 14.0;
+pub(crate) const GAP: f32 = 6.0;
 
 #[derive(Clone)]
 enum NameKind {
@@ -199,6 +216,8 @@ pub struct Gallery {
     watch_stamp: Option<u64>,
     drop_hint: Option<DropHint>,
     about_open: bool,
+    browse: BrowseState,
+    sidebar: SidebarState,
     _bounds: Option<Subscription>,
     _appearance: Option<Subscription>,
     _release: Option<Subscription>,
@@ -222,6 +241,7 @@ impl Gallery {
         let density = Density::from_pref(&prefs.density);
         let sort = SortKey::from_pref(&prefs.sort);
         let sort_desc = prefs.sort_desc;
+        let sidebar = SidebarState::new(prefs.sidebar_width, prefs.sidebar_hidden);
         let mut gallery = Self {
             root: folder.clone(),
             folder: folder.clone(),
@@ -270,6 +290,8 @@ impl Gallery {
             watch_stamp: None,
             drop_hint: None,
             about_open: false,
+            browse: BrowseState::default(),
+            sidebar,
             _bounds: None,
             _appearance: None,
             _release: None,
@@ -292,11 +314,14 @@ impl Gallery {
         gallery._quit = Some(cx.on_app_quit(|this, _| {
             this.stop_slideshow();
             this.dispose_video();
+            this.prefs.save();
             async {}
         }));
         gallery._activation = Some(cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.show_playback(cx);
+                // A drive may have been mounted or ejected meanwhile.
+                this.refresh_places(cx);
                 return;
             }
             // A release in another app never reaches the seek bar.
@@ -307,13 +332,18 @@ impl Gallery {
         }));
         let closing = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            closing.update(cx, |this, cx| this.hide_playback(cx)).ok();
+            closing
+                .update(cx, |this, cx| {
+                    this.hide_playback(cx);
+                    this.prefs.save();
+                })
+                .ok();
             true
         });
         if std::env::args().nth(1).is_some() {
             gallery.prefs.mark_opened();
         }
-        gallery.open_library(folder, true, cx);
+        gallery.launch(cx);
         gallery.start_watch(cx);
         gallery
     }
@@ -327,16 +357,6 @@ impl Gallery {
         if self.prefs.set_window(x, y, w, h) {
             self.prefs.save();
         }
-    }
-
-    fn open_library(&mut self, folder: PathBuf, set_root: bool, cx: &mut Context<Self>) {
-        self.dispose_video();
-        self.stop_slideshow();
-        if set_root {
-            self.root = folder.clone();
-        }
-        self.prefs.touch_recent(&folder);
-        self.begin_load(folder, cx);
     }
 
     fn begin_load(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
@@ -361,6 +381,12 @@ impl Gallery {
         } else {
             ReloadOpen::FocusOnly
         };
+        self.browse.counts.queue(folder.clone());
+        if folder == self.folder {
+            self.browse
+                .counts
+                .note_before_reload(&folder, &self.entries);
+        }
         self.load_folder(folder, cx);
     }
 
@@ -404,6 +430,8 @@ impl Gallery {
                 }
                 this.entries = entries;
                 this.apply_sort();
+                this.sync_tree_children();
+                this.after_listing(cx);
                 this.watch_stamp = Some(stamp_entries(&this.entries));
                 this.loading = false;
                 let restore = this.reload_focus.take();
@@ -415,7 +443,6 @@ impl Gallery {
                 if let Some(path) = restore {
                     this.focused = this.entries.iter().position(|e| e.path() == path);
                     if let Some(i) = this.focused {
-                        this.checked.insert(i);
                         this.anchor = Some(i);
                         if matches!(
                             &this.entries[i],
@@ -447,7 +474,7 @@ impl Gallery {
 
     fn content_width(&self, window: &Window) -> f32 {
         let width: f32 = window.viewport_size().width.into();
-        (width - SIDEBAR_W).max(200.0)
+        (width - self.sidebar_width(window)).max(200.0)
     }
 
     fn layout(&self, window: &Window) -> (usize, f32) {
@@ -455,26 +482,17 @@ impl Gallery {
         let target = self.density.target();
         let cols = ((usable + GAP) / (target + GAP)).floor().max(1.0) as usize;
         let tile = (usable - GAP * (cols.saturating_sub(1) as f32)) / cols as f32;
-        (cols, tile.max(72.0))
+        (cols, tile.max(48.0))
     }
 
     fn columns(&self, window: &Window) -> usize {
         self.layout(window).0
     }
 
-    fn can_go_up(&self) -> bool {
-        !self.prefs.flat_mode && self.folder != self.root
-    }
-
+    /// `⌘↑`: on the Stage it closes the Stage first, as Esc does (D18).
     fn go_up(&mut self, _: &GoUp, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_go_up() {
-            return;
-        }
-        if let Some(parent) = self.folder.parent() {
-            if parent.starts_with(&self.root) || parent == self.root {
-                self.begin_load(parent.to_path_buf(), cx);
-            }
-        }
+        self.close_stage(cx);
+        self.go_parent(cx);
     }
 
     fn open_entry(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -488,10 +506,14 @@ impl Gallery {
         self.checked.clear();
         self.anchor = Some(index);
         match entry {
+            Entry::Folder(folder) if folder.package => {
+                self.selected = None;
+                cx.open_with_system(&folder.path);
+            }
             Entry::Folder(folder) => {
                 self.selected = None;
                 self.stop_slideshow();
-                self.begin_load(folder.path, cx);
+                self.navigate(folder.path, None, cx);
             }
             Entry::Media(item) => match item.kind {
                 MediaKind::Image => {
@@ -541,6 +563,10 @@ impl Gallery {
             self.cancel_collision(cx);
             return;
         }
+        if self.browse.menu.is_some() {
+            self.close_browse_menu(cx);
+            return;
+        }
         if matches!(self.clip, Some(Clip::Cut(_))) {
             self.clip = None;
             cx.notify();
@@ -551,19 +577,24 @@ impl Gallery {
             cx.notify();
             return;
         }
-        if self.selected.is_some() {
-            self.dismiss_viewer(cx);
+        if !self.close_stage(cx) {
+            self.collapse_selection(cx);
         }
     }
 
-    /// Closes the viewer back to the grid (Esc or a Close button). The next
-    /// open of any video starts from the top.
-    fn dismiss_viewer(&mut self, cx: &mut Context<Self>) {
+    /// Leave the Stage for Browse, landing on the tile it showed (its
+    /// position is kept). The next open of any video starts from the top.
+    /// False if the Stage wasn't open.
+    fn close_stage(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.selected.is_none() {
+            return false;
+        }
         self.close_video(VideoClose::Leave);
         self.reset_viewer(cx);
         self.selected = None;
         self.stop_slideshow();
         cx.notify();
+        true
     }
 
     fn open_focused(&mut self, _: &OpenFocused, _: &mut Window, cx: &mut Context<Self>) {
@@ -757,7 +788,7 @@ impl Gallery {
             };
             this.update(cx, |this, cx| {
                 this.prefs.mark_opened();
-                this.open_library(folder, true, cx);
+                this.switch_library(folder, cx);
             })
             .ok();
         })
@@ -790,9 +821,16 @@ impl Gallery {
         self.begin_load(folder, cx);
     }
 
+    /// File › Pin Folder: pin or unpin the folder in view.
     fn toggle_saved(&mut self, _: &ToggleSaved, _: &mut Window, cx: &mut Context<Self>) {
-        self.prefs.toggle_saved(&self.root);
-        cx.notify();
+        let folder = self.folder.clone();
+        if self.prefs.is_saved(&folder) {
+            self.unpin(&folder, cx);
+        } else {
+            self.prefs.saved.push(folder);
+            self.prefs.save();
+            cx.notify();
+        }
     }
 
     fn stop_slideshow(&mut self) {
@@ -1028,17 +1066,15 @@ impl Gallery {
         self.dispose_video();
         self.stop_slideshow();
         if path.is_dir() {
-            self.open_library(path, true, cx);
+            self.switch_library(path, cx);
             return;
         }
         let Some(parent) = path.parent().map(|p| p.to_path_buf()) else {
             return;
         };
-        self.root = parent.clone();
-        self.prefs.touch_recent(&parent);
+        self.switch_library(parent, cx);
         self.reload_focus = Some(path);
         self.reload_open = ReloadOpen::Explicit;
-        self.load_folder(parent, cx);
     }
 
     pub(super) fn play_in_system(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -1164,43 +1200,7 @@ impl Gallery {
         let _ = window;
     }
 
-    fn click_tile(&mut self, index: usize, event: &gpui::ClickEvent, cx: &mut Context<Self>) {
-        let mods = event.modifiers();
-        if mods.secondary() {
-            self.toggle_checked(index, cx);
-            return;
-        }
-        if mods.shift {
-            self.range_check(index, cx);
-            return;
-        }
-        self.open_entry(index, cx);
-    }
-
-    fn toggle_checked(&mut self, index: usize, cx: &mut Context<Self>) {
-        if !self.checked.remove(&index) {
-            self.checked.insert(index);
-        }
-        self.focused = Some(index);
-        self.anchor = Some(index);
-        cx.notify();
-    }
-
-    fn range_check(&mut self, index: usize, cx: &mut Context<Self>) {
-        let vis = self.visible_indices();
-        if vis.is_empty() {
-            return;
-        }
-        let start = self.anchor.or(self.focused).unwrap_or(index);
-        self.checked.clear();
-        for i in range_select(&vis, start, index) {
-            self.checked.insert(i);
-        }
-        self.focused = Some(index);
-        cx.notify();
-    }
-
-    fn entry_path(&self, i: usize) -> Option<PathBuf> {
+    pub(crate) fn entry_path(&self, i: usize) -> Option<PathBuf> {
         self.entries.get(i).map(|e| e.path().to_path_buf())
     }
 
@@ -1254,52 +1254,6 @@ impl Gallery {
             .collect::<Vec<_>>()
             .join("\n");
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-    }
-
-    fn thumb_progress(&self) -> Option<(usize, usize)> {
-        let total = self.thumb_demand.len();
-        if total == 0 {
-            return None;
-        }
-        let done = self
-            .thumb_demand
-            .iter()
-            .filter(|path| self.thumbs.contains_key(*path) || self.failed_thumbs.contains(*path))
-            .count();
-        Some((done, total))
-    }
-
-    fn status_left(&self, folders: usize, media: usize) -> SharedString {
-        if self.loading {
-            return "Loading…".into();
-        }
-        let mut parts = Vec::new();
-        if self.prefs.flat_mode {
-            parts.push(format!("{media} media"));
-        } else {
-            parts.push(format!("{folders} folders · {media} media"));
-        }
-        if !self.checked.is_empty() {
-            parts.push(format!("{} selected", self.checked.len()));
-        }
-        if let Some(Clip::Cut(paths)) = &self.clip {
-            parts.push(format!("{} cut", paths.len()));
-        }
-        if let Some((done, total)) = self.thumb_progress() {
-            if done < total {
-                parts.push(format!("thumbs {done}/{total} nearby"));
-            }
-        }
-        parts.join(" · ").into()
-    }
-
-    fn status_path(&self) -> SharedString {
-        if let Some(i) = self.focused {
-            if let Some(entry) = self.entries.get(i) {
-                return entry.path().display().to_string().into();
-            }
-        }
-        self.folder.display().to_string().into()
     }
 
     fn entry_file_name(entry: &Entry) -> String {
@@ -1468,44 +1422,6 @@ impl Gallery {
         self.context = None;
         self.open_name(NameKind::NewFolderIn(folder.path), window, cx);
     }
-
-    fn breadcrumb_parts(&self) -> Vec<(SharedString, Option<PathBuf>)> {
-        let root_label: SharedString = self
-            .root
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("library")
-            .to_string()
-            .into();
-        let mut parts = vec![(
-            root_label,
-            if self.folder == self.root {
-                None
-            } else {
-                Some(self.root.clone())
-            },
-        )];
-        let Ok(rel) = self.folder.strip_prefix(&self.root) else {
-            return parts;
-        };
-        let mut acc = self.root.clone();
-        for comp in rel.components() {
-            acc.push(comp);
-            let label: SharedString = comp.as_os_str().to_string_lossy().into_owned().into();
-            let current = acc == self.folder;
-            parts.push((label, if current { None } else { Some(acc.clone()) }));
-        }
-        parts
-    }
-
-    fn open_crumb(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if path == self.folder {
-            return;
-        }
-        if path == self.root || path.starts_with(&self.root) {
-            self.begin_load(path, cx);
-        }
-    }
 }
 
 /// Indices that item actions (trash, move, copy, cut, duplicate) apply to:
@@ -1522,7 +1438,7 @@ fn action_targets(
     }
 }
 
-fn range_select(visible: &[usize], anchor: usize, to: usize) -> Vec<usize> {
+pub(crate) fn range_select(visible: &[usize], anchor: usize, to: usize) -> Vec<usize> {
     let a = visible.iter().position(|&i| i == anchor).unwrap_or(0);
     let b = visible.iter().position(|&i| i == to).unwrap_or(0);
     let (lo, hi) = if a <= b { (a, b) } else { (b, a) };

@@ -333,7 +333,7 @@ impl Gallery {
                         false,
                         cx,
                         |this, _, _, cx| {
-                            this.dismiss_viewer(cx);
+                            this.close_stage(cx);
                         },
                     ))),
             )

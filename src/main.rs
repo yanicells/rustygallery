@@ -8,5 +8,7 @@ use gpui::Application;
 
 fn main() {
     let folder = app::resolve_folder();
-    Application::new().run(move |cx| app::start(folder, cx));
+    Application::new()
+        .with_assets(ui::Assets)
+        .run(move |cx| app::start(folder, cx));
 }

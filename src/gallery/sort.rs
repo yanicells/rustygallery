@@ -33,15 +33,6 @@ impl SortKey {
         }
     }
 
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Name => "Name",
-            Self::Modified => "Date",
-            Self::Size => "Size",
-            Self::Type => "Type",
-        }
-    }
-
     pub(crate) fn next(self) -> Self {
         match self {
             Self::Name => Self::Modified,

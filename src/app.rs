@@ -8,10 +8,11 @@ use gpui::{
 use crate::gallery::{
     About, CopyPath, CopySelection, CopyTo, CutSelection, CycleSort, CycleTheme, DensityLarge,
     DensityMedium, DensitySmall, Duplicate, FilterAll, FilterFavorites, FilterImages, FilterVideos,
-    Gallery, GoUp, MoveTo, MoveToTrash, NewFolder, OpenFolder, PasteSelection, Quit, RenameFocused,
-    ResetZoom, RevealInFinder, RotateLeft, RotateRight, ToggleFlat, ToggleFullscreen, ToggleSaved,
-    ToggleSearch, ToggleSlideshow, ToggleSortDir, ToggleStar, ToggleVideoPref, Undo, ViewActual,
-    ViewFill, ViewFit,
+    Gallery, GoUp, HistoryBack, HistoryForward, MoveTo, MoveToTrash, NewFolder, OpenFolder,
+    PasteSelection, Quit, RenameFocused, ResetZoom, RevealInFinder, RotateLeft, RotateRight,
+    SelectAll, ToggleFlat, ToggleFullscreen, ToggleSaved, ToggleSearch, ToggleSidebar,
+    ToggleSlideshow, ToggleSortDir, ToggleStar, ToggleVideoPref, Undo, ViewActual, ViewFill,
+    ViewFit,
 };
 use crate::prefs::Prefs;
 
@@ -27,6 +28,16 @@ pub(crate) fn is_hidden() -> bool {
     #[cfg(target_os = "macos")]
     if let Some(mtm) = objc2::MainThreadMarker::new() {
         return objc2_app_kit::NSApplication::sharedApplication(mtm).isHidden();
+    }
+    false
+}
+
+/// Whether Full Keyboard Access is on; then `Tab` moves focus and never
+/// toggles the sidebar (D3). Read at each press so turning it on applies live.
+pub(crate) fn full_keyboard_access() -> bool {
+    #[cfg(target_os = "macos")]
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        return objc2_app_kit::NSApplication::sharedApplication(mtm).isFullKeyboardAccessEnabled();
     }
     false
 }
@@ -85,9 +96,8 @@ pub fn start(folder: PathBuf, cx: &mut App) {
                 MenuItem::action("Open Folder…", OpenFolder),
                 MenuItem::action("New Folder", NewFolder),
                 MenuItem::action("Rename", RenameFocused),
-                MenuItem::action("Go Up", GoUp),
                 MenuItem::separator(),
-                MenuItem::action("Save Library", ToggleSaved),
+                MenuItem::action("Pin Folder", ToggleSaved),
                 MenuItem::action("Star / Unstar", ToggleStar),
                 MenuItem::separator(),
                 MenuItem::action("Reveal in Finder", RevealInFinder),
@@ -98,6 +108,8 @@ pub fn start(folder: PathBuf, cx: &mut App) {
             name: "Edit".into(),
             items: vec![
                 MenuItem::action("Undo", Undo),
+                MenuItem::separator(),
+                MenuItem::action("Select All", SelectAll),
                 MenuItem::separator(),
                 MenuItem::action("Cut", CutSelection),
                 MenuItem::action("Copy", CopySelection),
@@ -112,6 +124,8 @@ pub fn start(folder: PathBuf, cx: &mut App) {
         Menu {
             name: "View".into(),
             items: vec![
+                MenuItem::action("Toggle Sidebar", ToggleSidebar),
+                MenuItem::separator(),
                 MenuItem::action("Folders / Flat", ToggleFlat),
                 MenuItem::separator(),
                 MenuItem::action("Density Small", DensitySmall),
@@ -137,6 +151,14 @@ pub fn start(folder: PathBuf, cx: &mut App) {
             ],
         },
         Menu {
+            name: "Go".into(),
+            items: vec![
+                MenuItem::action("Back", HistoryBack),
+                MenuItem::action("Forward", HistoryForward),
+                MenuItem::action("Enclosing Folder", GoUp),
+            ],
+        },
+        Menu {
             name: "Playback".into(),
             items: vec![
                 MenuItem::action("Slideshow", ToggleSlideshow),
@@ -156,8 +178,8 @@ pub fn start(folder: PathBuf, cx: &mut App) {
             WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     title: Some(title.into()),
-                    appears_transparent: false,
-                    ..Default::default()
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(18.), px(19.))),
                 }),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 focus: true,

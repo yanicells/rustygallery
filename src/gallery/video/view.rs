@@ -106,7 +106,7 @@ impl Gallery {
             .bg(lightbox)
             .text_xs()
             .text_color(rgb(t.text_dim))
-            .child("Space play/pause  ·  ← → prev/next  ·  Shift ← → seek  ·  ↑ ↓ volume  ·  M mute  ·  Esc back");
+            .child("Space play/pause  ·  ← → seek 5 s  ·  M mute  ·  Esc back");
 
         div()
             .id("video-lightbox")
@@ -216,7 +216,7 @@ impl Gallery {
                         false,
                         cx,
                         |this, _, _, cx| {
-                            this.dismiss_viewer(cx);
+                            this.close_stage(cx);
                         },
                     ))),
             )

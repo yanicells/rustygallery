@@ -1,6 +1,6 @@
-use gpui::{div, prelude::*, rgb, ClickEvent, Context, SharedString, Window};
+use gpui::{div, prelude::*, px, rgb, rgba, ClickEvent, Context, SharedString, Window};
 
-use super::Theme;
+use super::{icon, text_tooltip, Icon, Theme};
 
 pub fn btn<T: 'static>(
     id: impl Into<SharedString>,
@@ -90,11 +90,28 @@ pub fn seg_disabled(
         .child(label.into())
 }
 
-/// Quiet caption inside a `segmented` group, naming what its controls change.
-pub fn seg_label(label: impl Into<SharedString>) -> impl IntoElement {
+/// A 28 pt square icon button in titlebar style, shared by the titlebar and
+/// the sidebar.
+pub fn icon_button(
+    id: &'static str,
+    glyph: Icon,
+    enabled: bool,
+    tip: &'static str,
+) -> gpui::Stateful<gpui::Div> {
+    let t = Theme::current();
     div()
-        .px_2()
-        .text_xs()
-        .text_color(rgb(Theme::current().text_faint))
-        .child(label.into())
+        .id(id)
+        .size(px(28.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .when(!enabled, |s| s.opacity(0.4))
+        .when(enabled, |s| {
+            s.cursor_pointer()
+                .hover(|s| s.bg(rgba(t.hover)))
+                .tooltip(text_tooltip(tip))
+        })
+        .child(icon(glyph, 16., rgba(t.tx2)))
 }

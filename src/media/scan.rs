@@ -6,7 +6,7 @@ use std::{
 };
 
 use super::ignore::is_ignored;
-use super::types::{is_hidden, media_kind, Entry, FolderItem, MediaItem, MediaKind};
+use super::types::{is_hidden, is_package, media_kind, Entry, FolderItem, MediaItem, MediaKind};
 
 fn folder_name(path: &Path) -> Option<&str> {
     path.file_name().and_then(|n| n.to_str())
@@ -61,7 +61,7 @@ fn visit_listing(
                     }
                 }
             } else if kind.is_dir() {
-                if skip_dir(&path, extra_ignore) {
+                if skip_dir(&path, extra_ignore) || (flat && is_package(&path)) {
                     continue;
                 }
                 if flat {
@@ -95,13 +95,24 @@ pub fn scan_browse(dir: &Path, extra_ignore: &[String]) -> Vec<Entry> {
                 modified,
                 size,
             });
-        } else {
-            let media_count = count_immediate_media(&path);
+        } else if is_package(&path) {
             folders.push(FolderItem {
                 path,
                 name: name.into(),
-                media_count,
+                media_count: 0,
                 modified,
+                mosaic: Vec::new(),
+                package: true,
+            });
+        } else {
+            let peek = peek_folder(&path, extra_ignore);
+            folders.push(FolderItem {
+                path,
+                name: name.into(),
+                media_count: peek.media_count,
+                modified,
+                mosaic: peek.mosaic,
+                package: false,
             });
         }
     });
@@ -112,6 +123,82 @@ pub fn scan_browse(dir: &Path, extra_ignore: &[String]) -> Vec<Entry> {
         .map(Entry::Folder)
         .chain(media.into_iter().map(Entry::Media))
         .collect()
+}
+
+const MOSAIC: usize = 4;
+/// Subfolders read to top up a mosaic, so a folder of many near-empty
+/// subfolders can't fan the listing out before first paint.
+const MOSAIC_SUBFOLDERS: usize = 8;
+
+struct FolderPeek {
+    media_count: usize,
+    mosaic: Vec<PathBuf>,
+}
+
+/// The folder's own media count, plus up to four mosaic paths: its own media
+/// by name (photos before videos), topped up from its first subfolders.
+fn peek_folder(dir: &Path, extra_ignore: &[String]) -> FolderPeek {
+    let (media, subdirs) = own_media_and_subdirs(dir, extra_ignore);
+    let media_count = media.len();
+    let mut mosaic = pick_mosaic(media);
+    for sub in subdirs.into_iter().take(MOSAIC_SUBFOLDERS) {
+        if mosaic.len() >= MOSAIC {
+            break;
+        }
+        let (media, _) = own_media_and_subdirs(&sub, extra_ignore);
+        let need = MOSAIC - mosaic.len();
+        mosaic.extend(pick_mosaic(media).into_iter().take(need));
+    }
+    FolderPeek {
+        media_count,
+        mosaic,
+    }
+}
+
+fn pick_mosaic(mut media: Vec<(PathBuf, MediaKind)>) -> Vec<PathBuf> {
+    media.sort_by_cached_key(|(path, kind)| {
+        (
+            *kind == MediaKind::Video,
+            folder_name(path).unwrap_or("").to_lowercase(),
+        )
+    });
+    media
+        .into_iter()
+        .take(MOSAIC)
+        .map(|(path, _)| path)
+        .collect()
+}
+
+/// One directory's own media and its browseable subfolders, sorted by name.
+fn own_media_and_subdirs(
+    dir: &Path,
+    extra_ignore: &[String],
+) -> (Vec<(PathBuf, MediaKind)>, Vec<PathBuf>) {
+    let mut media = Vec::new();
+    let mut subdirs = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return (media, subdirs);
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if is_hidden(&path) {
+            continue;
+        }
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            if !skip_dir(&path, extra_ignore) && !is_package(&path) {
+                subdirs.push(path);
+            }
+        } else if let Some(media_kind) = media_kind(&path) {
+            if kind.is_file() || (kind.is_symlink() && path.is_file()) {
+                media.push((path, media_kind));
+            }
+        }
+    }
+    subdirs.sort_by_cached_key(|p| folder_name(p).unwrap_or("").to_lowercase());
+    (media, subdirs)
 }
 
 fn count_immediate_media(dir: &Path) -> usize {
@@ -185,8 +272,10 @@ pub fn listing_stamp(dir: &Path, flat: bool, extra_ignore: &[String]) -> u64 {
     let mut stamp = ListingStamp::default();
     visit_listing(dir, flat, extra_ignore, |path, metadata, kind| {
         let (modified, size) = stats(&metadata);
-        let size = if kind.is_none() {
+        let size = if kind.is_none() && !is_package(&path) {
             count_immediate_media(&path) as u64
+        } else if kind.is_none() {
+            0
         } else {
             size
         };
