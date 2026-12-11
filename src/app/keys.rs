@@ -5,12 +5,14 @@ use gpui::{Action, App, DummyKeyboardMapper, KeyBinding, KeyBindingContextPredic
 use crate::gallery::{
     About, CloseName, CloseSearch, CloseViewer, ConfirmName, ConfirmSearch, CopyPath,
     CopySelection, CopyTo, CutSelection, CycleSort, CycleTheme, DensityLarge, DensityMedium,
-    DensitySmall, Duplicate, FilterAll, FilterFavorites, FilterImages, FilterVideos, GoUp,
+    DensitySmall, Duplicate, ExtendDown, ExtendLeft, ExtendRight, ExtendUp, FilterAll,
+    FilterFavorites, FilterImages, FilterVideos, GoEnd, GoHome, GoUp, HistoryBack, HistoryForward,
     MoveDown, MoveLeft, MoveRight, MoveTo, MoveToTrash, MoveUp, NewFolder, NextItem, OpenFocused,
-    OpenFolder, PasteSelection, Quit, RenameFocused, ResetZoom, RevealInFinder, RotateLeft,
-    RotateRight, ToggleFlat, ToggleFullscreen, ToggleSaved, ToggleSearch, ToggleSlideshow,
-    ToggleSortDir, ToggleStar, ToggleVideoPref, Undo, VideoMute, VideoSeekBack, VideoSeekForward,
-    VideoTogglePlayback, VideoVolumeDown, VideoVolumeUp, ViewActual, ViewFill, ViewFit,
+    OpenFolder, PageDown, PageUp, PasteSelection, Quit, RenameFocused, ResetZoom, RevealInFinder,
+    RotateLeft, RotateRight, SelectAll, SidebarTab, ToggleFlat, ToggleFullscreen, ToggleSaved,
+    ToggleSearch, ToggleSidebar, ToggleSlideshow, ToggleSortDir, ToggleStar, ToggleVideoPref, Undo,
+    VideoMute, VideoSeekBack, VideoSeekForward, VideoTogglePlayback, VideoVolumeDown,
+    VideoVolumeUp, ViewActual, ViewFill, ViewFit,
 };
 use crate::prefs::Prefs;
 
@@ -65,7 +67,41 @@ cmd-ctrl-f Gallery ToggleFullscreen
 shift-left Video VideoSeekBack
 shift-right Video VideoSeekForward
 m Video VideoMute
+ctrl-cmd-s * ToggleSidebar
+tab Browse SidebarTab
+cmd-[ Gallery HistoryBack
+cmd-] Gallery HistoryForward
+cmd-a Browse SelectAll
+shift-left Browse ExtendLeft
+shift-right Browse ExtendRight
+shift-up Browse ExtendUp
+shift-down Browse ExtendDown
+home Browse GoHome
+end Browse GoEnd
+pageup Browse PageUp
+pagedown Browse PageDown
 "#;
+
+/// Bindings added after the first keymap shipped. Older key files get each
+/// one whose key isn't already used in its own context or in `Gallery`.
+const ADDED_DEFAULTS: &[(&str, &str, &str)] = &[
+    ("shift-left", "Video", "VideoSeekBack"),
+    ("shift-right", "Video", "VideoSeekForward"),
+    ("m", "Video", "VideoMute"),
+    ("ctrl-cmd-s", "*", "ToggleSidebar"),
+    ("tab", "Browse", "SidebarTab"),
+    ("cmd-[", "Gallery", "HistoryBack"),
+    ("cmd-]", "Gallery", "HistoryForward"),
+    ("cmd-a", "Browse", "SelectAll"),
+    ("shift-left", "Browse", "ExtendLeft"),
+    ("shift-right", "Browse", "ExtendRight"),
+    ("shift-up", "Browse", "ExtendUp"),
+    ("shift-down", "Browse", "ExtendDown"),
+    ("home", "Browse", "GoHome"),
+    ("end", "Browse", "GoEnd"),
+    ("pageup", "Browse", "PageUp"),
+    ("pagedown", "Browse", "PageDown"),
+];
 
 pub fn path() -> std::path::PathBuf {
     Prefs::support_dir().join("keys.txt")
@@ -76,7 +112,7 @@ pub fn install(cx: &mut App) {
     let bindings =
         load().unwrap_or_else(|()| parse(DEFAULT_KEYS).expect("built-in keymap must be valid"));
     cx.clear_key_bindings();
-    cx.bind_keys(with_video_defaults(bindings));
+    cx.bind_keys(with_added_defaults(bindings));
 }
 
 pub fn watch(cx: &App) {
@@ -95,7 +131,7 @@ pub fn watch(cx: &App) {
         };
         let _ = cx.update(|cx| {
             cx.clear_key_bindings();
-            cx.bind_keys(with_video_defaults(bindings));
+            cx.bind_keys(with_added_defaults(bindings));
         });
     })
     .detach();
@@ -122,17 +158,17 @@ fn load() -> Result<Vec<KeyBinding>, ()> {
 }
 
 /// Extend older maps in memory, preserving every key the user has already bound.
-fn with_video_defaults(mut bindings: Vec<KeyBinding>) -> Vec<KeyBinding> {
-    for (keys, action) in [
-        ("shift-left", "VideoSeekBack"),
-        ("shift-right", "VideoSeekForward"),
-        ("m", "VideoMute"),
-    ] {
-        let extra = binding(keys, Some("Video"), action).expect("valid video default");
-        if !bindings
-            .iter()
-            .any(|existing| existing.keystrokes() == extra.keystrokes())
-        {
+fn with_added_defaults(mut bindings: Vec<KeyBinding>) -> Vec<KeyBinding> {
+    let gallery = KeyBindingContextPredicate::parse("Gallery").ok();
+    for &(keys, context, action) in ADDED_DEFAULTS {
+        let context = (context != "*").then_some(context);
+        let extra = binding(keys, context, action).expect("valid added default");
+        let taken = bindings.iter().any(|existing| {
+            existing.keystrokes() == extra.keystrokes()
+                && (existing.predicate() == extra.predicate()
+                    || existing.predicate().as_deref() == gallery.as_ref())
+        });
+        if !taken {
             bindings.push(extra);
         }
     }
@@ -224,6 +260,19 @@ fn binding(keys: &str, context: Option<&str>, action: &str) -> Option<KeyBinding
         "ViewFill" => Box::new(ViewFill),
         "ViewActual" => Box::new(ViewActual),
         "About" => Box::new(About),
+        "ToggleSidebar" => Box::new(ToggleSidebar),
+        "SidebarTab" => Box::new(SidebarTab),
+        "HistoryBack" => Box::new(HistoryBack),
+        "HistoryForward" => Box::new(HistoryForward),
+        "SelectAll" => Box::new(SelectAll),
+        "ExtendLeft" => Box::new(ExtendLeft),
+        "ExtendRight" => Box::new(ExtendRight),
+        "ExtendUp" => Box::new(ExtendUp),
+        "ExtendDown" => Box::new(ExtendDown),
+        "GoHome" => Box::new(GoHome),
+        "GoEnd" => Box::new(GoEnd),
+        "PageUp" => Box::new(PageUp),
+        "PageDown" => Box::new(PageDown),
         _ => return None,
     };
     let predicate = context
@@ -266,14 +315,26 @@ mod tests {
         let original = binding("m", Some("Gallery"), "ToggleStar").unwrap();
         let key = original.keystrokes().to_vec();
         let action = original.action().name();
-        let bindings = with_video_defaults(vec![original]);
+        let bindings = with_added_defaults(vec![original]);
         let m: Vec<_> = bindings
             .iter()
             .filter(|binding| binding.keystrokes() == key)
             .collect();
         assert_eq!(m.len(), 1);
         assert_eq!(m[0].action().name(), action);
-        assert_eq!(bindings.len(), 3);
-        assert_eq!(with_video_defaults(bindings).len(), 3);
+        let added = bindings.len();
+        assert_eq!(added, ADDED_DEFAULTS.len());
+        assert_eq!(with_added_defaults(bindings).len(), added);
+    }
+
+    #[test]
+    fn browse_extend_keys_coexist_with_video_seek_keys() {
+        let bindings = with_added_defaults(parse("cmd-q * Quit\n").unwrap());
+        let shift_left: Vec<_> = bindings
+            .iter()
+            .filter(|b| b.keystrokes() == binding("shift-left", None, "Quit").unwrap().keystrokes())
+            .map(|b| b.action().name())
+            .collect();
+        assert_eq!(shift_left.len(), 2);
     }
 }

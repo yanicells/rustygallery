@@ -8,10 +8,11 @@ use gpui::{
 use crate::gallery::{
     About, CopyPath, CopySelection, CopyTo, CutSelection, CycleSort, CycleTheme, DensityLarge,
     DensityMedium, DensitySmall, Duplicate, FilterAll, FilterFavorites, FilterImages, FilterVideos,
-    Gallery, GoUp, MoveTo, MoveToTrash, NewFolder, OpenFolder, PasteSelection, Quit, RenameFocused,
-    ResetZoom, RevealInFinder, RotateLeft, RotateRight, ToggleFlat, ToggleFullscreen, ToggleSaved,
-    ToggleSearch, ToggleSlideshow, ToggleSortDir, ToggleStar, ToggleVideoPref, Undo, ViewActual,
-    ViewFill, ViewFit,
+    Gallery, GoUp, HistoryBack, HistoryForward, MoveTo, MoveToTrash, NewFolder, OpenFolder,
+    PasteSelection, Quit, RenameFocused, ResetZoom, RevealInFinder, RotateLeft, RotateRight,
+    SelectAll, ToggleFlat, ToggleFullscreen, ToggleSaved, ToggleSearch, ToggleSidebar,
+    ToggleSlideshow, ToggleSortDir, ToggleStar, ToggleVideoPref, Undo, ViewActual, ViewFill,
+    ViewFit,
 };
 use crate::prefs::Prefs;
 
@@ -95,7 +96,6 @@ pub fn start(folder: PathBuf, cx: &mut App) {
                 MenuItem::action("Open Folder…", OpenFolder),
                 MenuItem::action("New Folder", NewFolder),
                 MenuItem::action("Rename", RenameFocused),
-                MenuItem::action("Go Up", GoUp),
                 MenuItem::separator(),
                 MenuItem::action("Pin Folder", ToggleSaved),
                 MenuItem::action("Star / Unstar", ToggleStar),
@@ -108,6 +108,8 @@ pub fn start(folder: PathBuf, cx: &mut App) {
             name: "Edit".into(),
             items: vec![
                 MenuItem::action("Undo", Undo),
+                MenuItem::separator(),
+                MenuItem::action("Select All", SelectAll),
                 MenuItem::separator(),
                 MenuItem::action("Cut", CutSelection),
                 MenuItem::action("Copy", CopySelection),
@@ -122,6 +124,8 @@ pub fn start(folder: PathBuf, cx: &mut App) {
         Menu {
             name: "View".into(),
             items: vec![
+                MenuItem::action("Toggle Sidebar", ToggleSidebar),
+                MenuItem::separator(),
                 MenuItem::action("Folders / Flat", ToggleFlat),
                 MenuItem::separator(),
                 MenuItem::action("Density Small", DensitySmall),
@@ -144,6 +148,14 @@ pub fn start(folder: PathBuf, cx: &mut App) {
                 MenuItem::action("Fit", ViewFit),
                 MenuItem::action("Fill", ViewFill),
                 MenuItem::action("Actual Size", ViewActual),
+            ],
+        },
+        Menu {
+            name: "Go".into(),
+            items: vec![
+                MenuItem::action("Back", HistoryBack),
+                MenuItem::action("Forward", HistoryForward),
+                MenuItem::action("Enclosing Folder", GoUp),
             ],
         },
         Menu {
