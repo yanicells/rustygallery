@@ -255,15 +255,6 @@ impl Prefs {
         true
     }
 
-    pub fn toggle_saved(&mut self, folder: &Path) {
-        if self.is_saved(folder) {
-            self.saved.retain(|p| p != folder);
-        } else {
-            self.saved.insert(0, folder.to_path_buf());
-        }
-        self.save();
-    }
-
     pub fn is_favorite(&self, path: &Path) -> bool {
         self.favorites.iter().any(|p| p == path)
     }

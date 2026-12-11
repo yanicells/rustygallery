@@ -296,6 +296,7 @@ impl Gallery {
                 point(px(14.), px(84.)),
                 Corner::TopLeft,
             ),
+            BrowseMenu::Pin { index, at } => (self.render_pin_menu(index, cx), at, Corner::TopLeft),
             BrowseMenu::Settings => (
                 self.render_settings_menu(cx),
                 point(px(8.), px(height - 48.)),

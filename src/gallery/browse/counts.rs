@@ -89,9 +89,9 @@ fn changed_subfolders(
 }
 
 impl Gallery {
-    /// Whether a walk of `root` is still wanted: it is still the library.
+    /// Whether a walk of `root` is still wanted: it is the library or the visit.
     fn counts_wanted(&self, root: &Path) -> bool {
-        self.root == root
+        self.root == root || self.browse.visit.as_deref() == Some(root)
     }
 
     /// Start the count walk for `root` unless this session already has.

@@ -10,7 +10,7 @@ use crate::gallery::Gallery;
 use crate::media::{list_subfolders, Entry};
 use crate::ui::{fit, icon, text_tooltip, text_width, Icon, Theme};
 
-use super::{row_base, section_header};
+use super::{digit_badge, row_base, section_header};
 
 /// Indentation stops growing here so deep rows keep room for their names.
 const MAX_INDENT_DEPTH: usize = 4;
@@ -164,11 +164,14 @@ impl Gallery {
             .get(&path)
             .map(|c| crate::gallery::browse::group(c.media))
             .unwrap_or_else(|| "…".into());
+        let pin = self.pin_digit(&path);
+        let inert = pin.is_some() && self.pin_inert(&path);
 
-        // Room for the name: sidebar minus padding, twist, icon, gaps and count.
+        // Room for the name: sidebar minus padding, twist, icon, gaps, count, badge.
         let count_w: f32 =
             text_width(window, &count.clone().into(), 12., gpui::FontWeight::NORMAL).into();
-        let room = self.sidebar.width - 16. - pad - 11. - 15. - 18. - 9. - count_w;
+        let badge_w = if pin.is_some() { 25. } else { 0. };
+        let room = self.sidebar.width - 16. - pad - 11. - 15. - 18. - 9. - count_w - badge_w;
         let full: gpui::SharedString = name.into();
         let (label, truncated) = fit(window, &full, 13., gpui::FontWeight::NORMAL, px(room));
         // Past the last indent stop the row's depth can't be seen, so its
@@ -224,6 +227,7 @@ impl Gallery {
                     .text_color(rgba(t.tx3))
                     .child(count),
             )
+            .children(pin.map(|n| div().ml(px(1.)).child(digit_badge(n, inert, lit))))
             .on_click(cx.listener(move |this, _, _, cx| this.navigate(path.clone(), None, cx)))
             .into_any_element()
     }

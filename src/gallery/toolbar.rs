@@ -14,7 +14,7 @@ impl Gallery {
         let t = Theme::current();
         let can_go_up = self.can_go_up();
         let can_trash = !self.action_paths().is_empty();
-        let saved = self.prefs.is_saved(&self.root);
+        let saved = self.prefs.is_saved(&self.folder);
         let flat = self.prefs.flat_mode;
         let density = self.density;
         let filter = self.filter;

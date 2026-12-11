@@ -97,7 +97,7 @@ pub fn start(folder: PathBuf, cx: &mut App) {
                 MenuItem::action("Rename", RenameFocused),
                 MenuItem::action("Go Up", GoUp),
                 MenuItem::separator(),
-                MenuItem::action("Save Library", ToggleSaved),
+                MenuItem::action("Pin Folder", ToggleSaved),
                 MenuItem::action("Star / Unstar", ToggleStar),
                 MenuItem::separator(),
                 MenuItem::action("Reveal in Finder", RevealInFinder),

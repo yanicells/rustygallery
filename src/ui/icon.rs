@@ -37,6 +37,7 @@ icons! {
     Folder => "folder",
     Gear => "gear",
     Help => "help",
+    Plus => "plus",
 }
 
 /// Serves the embedded icons to GPUI's `svg()` element.

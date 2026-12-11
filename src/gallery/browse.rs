@@ -1,9 +1,9 @@
 //! Browse: where you choose. Navigation and recursive counts; the grid and
 //! sidebar draw from the state kept here.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use gpui::Context;
+use gpui::{Context, Pixels, Point};
 
 use super::Gallery;
 
@@ -18,6 +18,8 @@ pub(crate) use summary::group;
 pub(crate) enum BrowseMenu {
     /// The ▾ library switcher (D6).
     Libraries,
+    /// A pin's context menu.
+    Pin { index: usize, at: Point<Pixels> },
     /// The footer's appearance and video settings.
     Settings,
 }
@@ -27,17 +29,30 @@ pub(crate) enum BrowseMenu {
 pub(crate) enum LitRow {
     Root,
     Tree(PathBuf),
+    Pin(usize),
 }
 
 #[derive(Default)]
 pub(crate) struct BrowseState {
+    /// The outside pin being visited (D6); `None` inside the library.
+    pub visit: Option<PathBuf>,
     pub counts: Counts,
     pub menu: Option<BrowseMenu>,
 }
 
 impl Gallery {
+    /// The visited pin or the library root.
+    pub(crate) fn base(&self) -> &Path {
+        self.browse.visit.as_deref().unwrap_or(&self.root)
+    }
+
     pub(crate) fn lit_row(&self) -> LitRow {
-        if self.folder == self.root {
+        if let Some(visit) = &self.browse.visit {
+            if let Some(index) = self.prefs.saved.iter().position(|p| p == visit) {
+                return LitRow::Pin(index);
+            }
+        }
+        if self.browse.visit.is_none() && self.folder == self.root {
             LitRow::Root
         } else {
             LitRow::Tree(self.folder.clone())
@@ -61,12 +76,13 @@ impl Gallery {
             .counts
             .compare_after_reload(&folder, &self.entries);
         self.reveal_in_tree(&folder, cx);
-        let root = self.root.clone();
-        self.ensure_counts(root, cx);
+        let counted = self.base().to_path_buf();
+        self.ensure_counts(counted, cx);
         self.flush_recounts(cx);
     }
 
-    /// Show `folder` inside the current library. The current folder is a no-op.
+    /// Show `folder` inside the current library or visit. The current folder
+    /// is a no-op.
     pub(crate) fn navigate(
         &mut self,
         folder: PathBuf,
@@ -77,7 +93,33 @@ impl Gallery {
             self.close_browse_menu(cx);
             return;
         }
+        if self
+            .browse
+            .visit
+            .as_ref()
+            .is_some_and(|v| !folder.starts_with(v))
+        {
+            self.browse.visit = None;
+        }
         self.show_folder(folder, focus, cx);
+    }
+
+    /// A pin row click: inside the library it navigates (the tree lights);
+    /// outside it is a visit that leaves the library and tree alone (D6).
+    pub(crate) fn open_pin(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if !path.is_dir() {
+            return;
+        }
+        if path.starts_with(&self.root) {
+            self.navigate(path, None, cx);
+            return;
+        }
+        if path == self.folder {
+            self.close_browse_menu(cx);
+            return;
+        }
+        self.browse.visit = Some(path.clone());
+        self.show_folder(path, None, cx);
     }
 
     /// Launch: show the library root.
@@ -92,8 +134,22 @@ impl Gallery {
         self.dispose_video();
         self.stop_slideshow();
         self.root = folder.clone();
+        self.browse.visit = None;
         self.prefs.touch_recent(&folder);
         self.show_folder(folder, None, cx);
+    }
+
+    /// Unpin `path`. Unpinning the pin being visited ends the visit at the
+    /// library root, so a row is always lit.
+    pub(crate) fn unpin(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.prefs.saved.retain(|p| p != path);
+        self.prefs.save();
+        if self.browse.visit.as_deref() == Some(path) {
+            self.browse.visit = None;
+            let root = self.root.clone();
+            self.show_folder(root, None, cx);
+        }
+        cx.notify();
     }
 
     pub(crate) fn close_browse_menu(&mut self, cx: &mut Context<Self>) {

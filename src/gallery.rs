@@ -805,9 +805,16 @@ impl Gallery {
         self.begin_load(folder, cx);
     }
 
+    /// File › Pin Folder: pin or unpin the folder in view.
     fn toggle_saved(&mut self, _: &ToggleSaved, _: &mut Window, cx: &mut Context<Self>) {
-        self.prefs.toggle_saved(&self.root);
-        cx.notify();
+        let folder = self.folder.clone();
+        if self.prefs.is_saved(&folder) {
+            self.unpin(&folder, cx);
+        } else {
+            self.prefs.saved.push(folder);
+            self.prefs.save();
+            cx.notify();
+        }
     }
 
     fn stop_slideshow(&mut self) {

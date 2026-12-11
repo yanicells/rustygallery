@@ -22,6 +22,8 @@ pub struct Theme {
     pub tx3: u32,
     /// The accent: the lit row's icon, selection, focus of a menu row.
     pub sel: u32,
+    /// Accent wash behind selected tiles and tokens.
+    pub selbg: u32,
     /// The one lit sidebar row.
     pub rowsel: u32,
     /// Row and button hover wash.
@@ -69,6 +71,7 @@ impl Theme {
         tx2: 0xa3a3abff,
         tx3: 0x6d6d76ff,
         sel: 0x0a84ffff,
+        selbg: 0x0a84ff3d,
         rowsel: 0xffffff1a,
         hover: 0xffffff0f,
         sheet: 0x232327ff,
@@ -108,6 +111,7 @@ impl Theme {
         tx2: 0x5f5f67ff,
         tx3: 0x9a9aa2ff,
         sel: 0x007affff,
+        selbg: 0x007aff24,
         rowsel: 0x00000013,
         hover: 0x0000000b,
         sheet: 0xf6f6f7ff,
