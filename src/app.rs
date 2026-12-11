@@ -23,6 +23,7 @@ mod keys;
 #[cfg(target_os = "macos")]
 mod minimize;
 mod shell;
+mod test_mode;
 #[cfg(target_os = "macos")]
 mod tray;
 
@@ -83,7 +84,7 @@ pub fn resolve_folder() -> PathBuf {
 }
 
 pub fn start(folder: PathBuf, cx: &mut App) {
-    cx.activate(true);
+    test_mode::activate(cx);
     cx.on_action(|_: &Quit, cx| cx.quit());
     keys::install(cx);
     keys::watch(cx);
@@ -190,7 +191,8 @@ pub fn start(folder: PathBuf, cx: &mut App) {
                     traffic_light_position: Some(point(px(18.), px(19.))),
                 }),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                focus: true,
+                focus: !test_mode::enabled(),
+                show: !test_mode::enabled(),
                 ..Default::default()
             },
             |window, cx| {
@@ -204,7 +206,8 @@ pub fn start(folder: PathBuf, cx: &mut App) {
 
     // Re-activate after the window exists so the macOS menu bar
     // switches away from the parent (Terminal / IDE) to this app.
-    cx.activate(true);
+    test_mode::activate(cx);
+    test_mode::install(handle, cx);
 
     #[cfg(target_os = "macos")]
     minimize::install(handle, cx);
