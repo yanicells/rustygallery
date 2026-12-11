@@ -8,6 +8,7 @@ use gpui::{point, px, Context, Pixels, Point, Window};
 use super::sidebar::PlaceState;
 use super::{Gallery, HistoryBack, HistoryForward};
 
+mod collapse;
 mod counts;
 mod crumbs;
 mod history;

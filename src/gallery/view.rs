@@ -150,7 +150,7 @@ impl Render for Gallery {
                     .flex()
                     .flex_col()
                     .min_w_0()
-                    .child(self.render_titlebar(sidebar_shown, visible.len(), cx))
+                    .child(self.render_titlebar(sidebar_shown, visible.len(), window, cx))
                     .child(self.render_grid_area(visible, window, cx))
             }));
 
