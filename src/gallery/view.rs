@@ -35,7 +35,7 @@ impl Render for Gallery {
         } else if selected.is_none() {
             "Gallery Browse"
         } else {
-            "Gallery"
+            "Gallery Stage"
         };
 
         let root = div()

@@ -827,6 +827,10 @@ impl Gallery {
     }
 
     fn set_density(&mut self, density: Density, cx: &mut Context<Self>) {
+        // Grid keys do nothing on the Stage, where the grid isn't visible.
+        if self.selected.is_some() {
+            return;
+        }
         if self.density != density {
             self.density = density;
             self.prefs.density = density.as_pref().to_string();
@@ -846,7 +850,7 @@ impl Gallery {
     }
 
     fn toggle_flat(&mut self, _: &ToggleFlat, _: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_video_path().is_some() {
+        if self.selected.is_some() {
             return;
         }
         self.prefs.flat_mode = !self.prefs.flat_mode;
@@ -1066,7 +1070,7 @@ impl Gallery {
     }
 
     fn filter_all(&mut self, _: &FilterAll, _: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_video_path().is_some() {
+        if self.selected.is_some() {
             return;
         }
         self.set_filter(Filter::All, cx);
@@ -1083,13 +1087,13 @@ impl Gallery {
         self.set_filter(Filter::Images, cx);
     }
     fn filter_videos(&mut self, _: &FilterVideos, _: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_video_path().is_some() {
+        if self.selected.is_some() {
             return;
         }
         self.set_filter(Filter::Videos, cx);
     }
     fn filter_favorites(&mut self, _: &FilterFavorites, _: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_video_path().is_some() {
+        if self.selected.is_some() {
             return;
         }
         self.set_filter(Filter::Favorites, cx);
