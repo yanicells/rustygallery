@@ -31,6 +31,7 @@ macro_rules! icons {
 }
 
 icons! {
+    Ban => "ban",
     Check => "check",
     ChevronDown => "chevron-down",
     ChevronLeft => "chevron-left",
@@ -39,12 +40,17 @@ icons! {
     Gear => "gear",
     Help => "help",
     Image => "image",
+    ImageBroken => "image-broken",
+    Package => "package",
     Pin => "pin",
+    Play => "play",
     Plus => "plus",
     Search => "search",
     Sidebar => "sidebar",
     Star => "star",
+    StarFill => "star-fill",
     Video => "video",
+    VideoBroken => "video-broken",
 }
 
 /// Serves the embedded icons to GPUI's `svg()` element.
@@ -75,7 +81,12 @@ mod tests {
 
     #[test]
     fn every_icon_is_embedded() {
-        for icon in [Icon::Folder, Icon::ChevronRight, Icon::Check] {
+        for icon in [
+            Icon::Folder,
+            Icon::ChevronRight,
+            Icon::StarFill,
+            Icon::Check,
+        ] {
             assert!(embedded(icon.path()).is_some(), "{icon:?}");
         }
     }

@@ -71,7 +71,7 @@ impl Counts {
 /// Each subfolder tile's path and own media count.
 fn own_media(entries: &[Entry]) -> impl Iterator<Item = (PathBuf, usize)> + '_ {
     entries.iter().filter_map(|e| match e {
-        Entry::Folder(f) => Some((f.path.clone(), f.media_count)),
+        Entry::Folder(f) if !f.package => Some((f.path.clone(), f.media_count)),
         _ => None,
     })
 }

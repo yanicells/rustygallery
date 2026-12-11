@@ -1,19 +1,20 @@
+//! The Browse grid: folder and media tiles in one `uniform_list`, with
+//! thumbnail demand from the viewport and a drawn scroll thumb.
+
 use std::{ops::Range, path::PathBuf, sync::Arc};
 
 use gpui::{
-    div, img, prelude::*, px, rgb, uniform_list, AnyElement, App, Bounds, ClickEvent, Context,
-    ExternalPaths, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, ScrollStrategy,
-    UniformList, UniformListDecoration, WeakEntity, Window,
+    div, prelude::*, px, rgba, uniform_list, AnyElement, App, Bounds, Context, Pixels, Point,
+    ScrollStrategy, UniformListDecoration, WeakEntity, Window,
 };
 
-use crate::media::{Entry, MediaKind};
 use crate::ui::Theme;
 
-use super::drag::{drag_preview, TileDrag};
-use super::{Gallery, GAP};
+use super::{Gallery, GAP, PAD, PAD_TOP};
 
-const NAME_HEIGHT: f32 = 20.0;
-const NAME_GAP: f32 = 4.0;
+mod folder_tile;
+mod tile;
+
 const THUMB_MARGIN_ROWS: usize = 2;
 
 // A decoration receives the actual viewport range, unlike the row renderer,
@@ -66,15 +67,25 @@ fn demand_positions(rows: Range<usize>, columns: usize, count: usize) -> [Range<
     [start..end, before.min(start)..start, end..after]
 }
 
+/// Size and offset of the scroll thumb for a viewport over taller content.
+fn thumb_geometry(viewport: f32, offset: f32, max_offset: f32) -> Option<(f32, f32)> {
+    if max_offset <= 0.5 || viewport <= 0.0 {
+        return None;
+    }
+    let height = (viewport * viewport / (viewport + max_offset)).max(28.0);
+    let top = (viewport - height) * (offset / max_offset).clamp(0.0, 1.0);
+    Some((top, height))
+}
+
 impl Gallery {
     pub(super) fn render_grid(
         &mut self,
         indices: Vec<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> UniformList {
+    ) -> AnyElement {
         let (columns, tile) = self.layout(window);
-        let row_height = tile + NAME_GAP + NAME_HEIGHT + GAP;
+        let row_height = tile + GAP;
         if self.take_pending_scroll() {
             self.grid_focus = self.focused;
             self.grid_columns = columns;
@@ -95,10 +106,10 @@ impl Gallery {
         let rows = indices.clone();
         let selected_drag = self.selected_drag_paths();
         let generation = self.load_gen;
-        uniform_list(
+        let list = uniform_list(
             "grid-rows",
             row_count,
-            cx.processor(move |this, range: Range<usize>, _, cx| {
+            cx.processor(move |this, range: Range<usize>, window, cx| {
                 range
                     .map(|row| {
                         let start = row * columns;
@@ -111,225 +122,75 @@ impl Gallery {
                             .flex_row()
                             .gap(px(GAP))
                             .pb(px(GAP))
-                            .children(rows[start..end].iter().filter_map(|&index| {
-                                this.entries.get(index).map(|entry| {
-                                    this.render_tile(index, entry, tile, &selected_drag, cx)
-                                })
+                            .children(rows[start..end].iter().map(|&index| {
+                                this.render_tile(index, tile, &selected_drag, window, cx)
                             }))
                     })
                     .collect()
             }),
         )
         .size_full()
+        .px(px(PAD))
+        .pt(px(PAD_TOP))
+        .pb(px(PAD))
         .track_scroll(self.grid_scroll.clone())
         .with_decoration(GridDemand {
             gallery: cx.entity().downgrade(),
             indices,
             columns,
             generation,
-        })
-    }
-
-    pub(super) fn render_tile(
-        &self,
-        index: usize,
-        entry: &Entry,
-        tile: f32,
-        selected_drag: &Arc<[PathBuf]>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let focused = self.focused == Some(index);
-        let checked = self.checked.contains(&index);
-        let cut = self.is_cut(entry.path());
-        let name = entry.name().clone();
-        let t = Theme::current();
-        let folder_dest = match entry {
-            Entry::Folder(folder) => Some(folder.path.clone()),
-            Entry::Media(_) => None,
-        };
-        let drag = self.drag_paths(index, selected_drag);
-        let can_drag = !drag.is_empty();
-        let starred = matches!(entry, Entry::Media(m) if self.is_favorite(&m.path));
-        let star_path = matches!(entry, Entry::Media(_)).then(|| entry.path().to_path_buf());
-
-        let media = match entry {
-            Entry::Folder(folder) => div()
-                .size_full()
-                .relative()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .bg(rgb(t.tile_folder))
-                .text_color(rgb(t.accent_soft))
-                .child(div().text_xl().child("📁"))
-                .child(
-                    div()
-                        .absolute()
-                        .top_1()
-                        .right_1()
-                        .px_1p5()
-                        .rounded_md()
-                        .bg(rgb(t.btn_active))
-                        .text_color(rgb(t.on_accent))
-                        .text_xs()
-                        .child(format!("{}", folder.media_count)),
-                )
-                .into_any_element(),
-            Entry::Media(item) if item.kind == MediaKind::Video => {
-                let poster = self.thumbs.get(&item.path).cloned();
-                div()
-                    .size_full()
-                    .relative()
-                    .bg(rgb(t.tile_media))
-                    .when_some(poster, |s, thumb| {
-                        s.child(
-                            img(thumb)
-                                .id(("vthumb", index))
-                                .size_full()
-                                .object_fit(ObjectFit::Cover),
-                        )
-                    })
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(rgb(t.btn_text))
-                            .text_lg()
-                            .child("▶"),
-                    )
-                    .into_any_element()
-            }
-            Entry::Media(item) => {
-                if let Some(thumb) = self.thumbs.get(&item.path).cloned() {
-                    img(thumb)
-                        .id(("thumb", index))
-                        .size_full()
-                        .object_fit(ObjectFit::Cover)
-                        .into_any_element()
-                } else {
-                    div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(rgb(t.tile_media))
-                        .text_color(rgb(t.text_muted))
-                        .text_xs()
-                        .child(if self.failed_thumbs.contains(&item.path) {
-                            "Preview unavailable"
-                        } else {
-                            "Loading…"
-                        })
-                        .into_any_element()
-                }
-            }
-        };
+        });
 
         div()
-            .id(("tile", index))
-            .w(px(tile))
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .when(cut, |s| s.opacity(0.45))
-            .cursor_pointer()
-            .when(can_drag, |s| {
-                s.on_drag(TileDrag { paths: drag }, drag_preview)
-            })
-            .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
-                this.click_tile(index, event, cx);
-            }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
-                    this.open_tile_menu(index, event.position, cx);
-                }),
-            )
-            .child(
-                div()
-                    .w(px(tile))
-                    .h(px(tile))
-                    .relative()
-                    .overflow_hidden()
-                    .rounded_md()
-                    .bg(rgb(t.tile))
-                    .border_2()
-                    .when(checked, |s| s.border_color(rgb(t.accent)))
-                    .when(!checked && focused, |s| s.border_color(rgb(t.accent_soft)))
-                    .when(!checked && !focused, |s| s.border_color(rgb(t.tile)))
-                    .when_some(folder_dest.clone(), |s, dest| {
-                        let dest_tiles = dest.clone();
-                        s.drag_over::<TileDrag>(|s, _, _, _| {
-                            let t = Theme::current();
-                            s.border_color(rgb(t.accent)).border_4()
-                        })
-                        .drag_over::<ExternalPaths>(|s, _, _, _| {
-                            let t = Theme::current();
-                            s.border_color(rgb(t.accent)).border_4()
-                        })
-                        .on_drop(cx.listener(move |this, drag: &TileDrag, window, cx| {
-                            this.drop_tiles(dest_tiles.clone(), drag, window, cx);
-                        }))
-                        .on_drop(cx.listener(
-                            move |this, paths: &ExternalPaths, window, cx| {
-                                this.drop_external(Some(dest.clone()), paths, window, cx);
-                            },
-                        ))
-                    })
-                    .child(media)
-                    .when_some(star_path, |s, path| {
-                        s.child(
-                            div()
-                                .id(("star", index))
-                                .absolute()
-                                .top_1()
-                                .left_1()
-                                .px_1()
-                                .rounded_md()
-                                .bg(rgb(t.btn_active))
-                                .text_xs()
-                                .text_color(if starred {
-                                    rgb(t.accent)
-                                } else {
-                                    rgb(t.text_hint)
-                                })
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.star_path(path.clone(), cx);
-                                    cx.stop_propagation();
-                                }))
-                                .child(if starred { "★" } else { "☆" }),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .w(px(tile))
-                    .h(px(NAME_HEIGHT))
-                    .line_height(px(NAME_HEIGHT))
-                    .px_1()
-                    .text_xs()
-                    .text_color(if checked || focused {
-                        rgb(t.accent)
-                    } else {
-                        rgb(t.name_idle)
-                    })
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .child(name),
-            )
+            .size_full()
+            .relative()
+            .child(list)
+            .children(self.render_scroll_thumb())
+            .into_any_element()
+    }
+
+    /// A 6 pt thumb at the right edge whenever the grid overflows.
+    fn render_scroll_thumb(&self) -> Option<impl IntoElement> {
+        let handle = self.grid_scroll.0.borrow().base_handle.clone();
+        let viewport: f32 = handle.bounds().size.height.into();
+        let offset: f32 = (-handle.offset().y).into();
+        let max: f32 = handle.max_offset().height.into();
+        let (top, height) = thumb_geometry(viewport, offset, max)?;
+        Some(
+            div()
+                .absolute()
+                .right(px(3.))
+                .top(px(top))
+                .w(px(6.))
+                .h(px(height))
+                .rounded(px(3.))
+                .bg(rgba(Theme::current().line2)),
+        )
+    }
+
+    fn render_tile(
+        &self,
+        index: usize,
+        tile: f32,
+        selected_drag: &Arc<[PathBuf]>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match self.entries.get(index) {
+            Some(super::Entry::Folder(folder)) => {
+                self.render_folder_tile(index, folder, tile, window, cx)
+            }
+            Some(super::Entry::Media(item)) => {
+                self.render_media_tile(index, item, tile, selected_drag, window, cx)
+            }
+            None => div().into_any_element(),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::demand_positions;
+    use super::{demand_positions, thumb_geometry};
 
     #[test]
     fn viewport_demand_preserves_filtered_entry_indices_and_prioritizes_visible_rows() {
@@ -345,5 +206,12 @@ mod tests {
     fn viewport_margin_stops_at_listing_edges() {
         assert_eq!(demand_positions(0..1, 4, 5), [0..4, 0..0, 4..5]);
         assert_eq!(demand_positions(1..2, 4, 5), [4..5, 0..4, 5..5]);
+    }
+
+    #[test]
+    fn scroll_thumb_tracks_the_offset_and_hides_without_overflow() {
+        assert_eq!(thumb_geometry(800.0, 0.0, 0.0), None);
+        assert_eq!(thumb_geometry(800.0, 0.0, 800.0), Some((0.0, 400.0)));
+        assert_eq!(thumb_geometry(800.0, 800.0, 800.0), Some((400.0, 400.0)));
     }
 }

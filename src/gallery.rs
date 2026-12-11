@@ -123,8 +123,10 @@ actions!(
     ]
 );
 
-pub(crate) const PAD: f32 = 20.0;
-pub(crate) const GAP: f32 = 12.0;
+/// Grid gutters (§3): 16 pt at the sides, 14 pt above, 6 pt between tiles.
+pub(crate) const PAD: f32 = 16.0;
+pub(crate) const PAD_TOP: f32 = 14.0;
+pub(crate) const GAP: f32 = 6.0;
 
 #[derive(Clone)]
 enum NameKind {
@@ -470,7 +472,7 @@ impl Gallery {
         let target = self.density.target();
         let cols = ((usable + GAP) / (target + GAP)).floor().max(1.0) as usize;
         let tile = (usable - GAP * (cols.saturating_sub(1) as f32)) / cols as f32;
-        (cols, tile.max(72.0))
+        (cols, tile.max(48.0))
     }
 
     fn columns(&self, window: &Window) -> usize {
@@ -494,6 +496,10 @@ impl Gallery {
         self.checked.clear();
         self.anchor = Some(index);
         match entry {
+            Entry::Folder(folder) if folder.package => {
+                self.selected = None;
+                cx.open_with_system(&folder.path);
+            }
             Entry::Folder(folder) => {
                 self.selected = None;
                 self.stop_slideshow();

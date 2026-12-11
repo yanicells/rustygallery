@@ -93,7 +93,7 @@ impl Gallery {
             .entries
             .iter()
             .filter_map(|e| match e {
-                Entry::Folder(f) => Some(f.path.clone()),
+                Entry::Folder(f) if !f.package => Some(f.path.clone()),
                 _ => None,
             })
             .collect();

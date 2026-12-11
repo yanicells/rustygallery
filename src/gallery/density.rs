@@ -9,7 +9,7 @@ impl Density {
     pub(crate) fn target(self) -> f32 {
         match self {
             Self::Small => 120.0,
-            Self::Medium => 176.0,
+            Self::Medium => 160.0,
             Self::Large => 248.0,
         }
     }

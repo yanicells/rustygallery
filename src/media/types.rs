@@ -53,8 +53,13 @@ pub struct MediaItem {
 pub struct FolderItem {
     pub path: PathBuf,
     pub name: SharedString,
+    /// Media directly inside (not recursive); recursive counts come from the walk.
     pub media_count: usize,
     pub modified: u64,
+    /// Up to four media paths for the tile's 2×2 mosaic.
+    pub mosaic: Vec<PathBuf>,
+    /// An opaque package that opens in its own app (D34).
+    pub package: bool,
 }
 
 #[derive(Clone)]

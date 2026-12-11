@@ -14,10 +14,12 @@ impl Gallery {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Folder tiles want their mosaic thumbnails too.
         let demand: Vec<_> = indices
-            .filter_map(|index| match self.entries.get(index) {
-                Some(Entry::Media(item)) => Some(item.path.clone()),
-                _ => None,
+            .flat_map(|index| match self.entries.get(index) {
+                Some(Entry::Media(item)) => vec![item.path.clone()],
+                Some(Entry::Folder(folder)) => folder.mosaic.clone(),
+                None => Vec::new(),
             })
             .collect();
         if self.thumb_demand != demand {

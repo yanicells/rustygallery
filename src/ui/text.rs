@@ -21,6 +21,36 @@ pub fn text_width(window: &Window, text: &SharedString, size: f32, weight: FontW
     shape(window, text, size, weight).width
 }
 
+/// Byte index at which `text` stops fitting in `width`, preferring the last
+/// space before it so a two-line caption breaks between words. `None` if it
+/// fits. Never 0: at least one character stays on the first line.
+pub fn line_break(
+    window: &Window,
+    text: &SharedString,
+    size: f32,
+    weight: FontWeight,
+    width: Pixels,
+) -> Option<usize> {
+    let line = shape(window, text, size, weight);
+    if line.width <= width {
+        return None;
+    }
+    let cut = line.closest_index_for_x(width);
+    let cut = (0..=cut.min(text.len()))
+        .rev()
+        .find(|&i| text.is_char_boundary(i))
+        .unwrap_or(0);
+    let cut = match text[..cut].rfind(' ') {
+        Some(space) if space > 0 => space + 1,
+        _ => cut,
+    };
+    Some(if cut > 0 {
+        cut
+    } else {
+        text.chars().next().map_or(0, char::len_utf8)
+    })
+}
+
 /// `text` cut to fit `width` with a trailing "…", plus whether it was cut.
 /// GPUI's own `text_ellipsis` keeps the unconstrained width it measured first,
 /// so names in flexible rows clip instead of truncating; this measures directly.

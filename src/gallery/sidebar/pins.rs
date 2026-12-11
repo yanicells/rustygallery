@@ -72,7 +72,7 @@ impl Gallery {
     /// `+`: pin the focused folder tile, else the folder in view.
     fn pin_current(&mut self, cx: &mut Context<Self>) {
         let target = match self.focused.and_then(|i| self.entries.get(i)) {
-            Some(Entry::Folder(f)) => f.path.clone(),
+            Some(Entry::Folder(f)) if !f.package => f.path.clone(),
             _ => self.folder.clone(),
         };
         if !self.prefs.is_saved(&target) {

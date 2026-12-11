@@ -4,7 +4,7 @@ use gpui::WindowAppearance;
 
 /// Named colors for chrome. Surfaces read `Theme::current()` after render sets it.
 ///
-/// The Browse tokens (`side` … `sheet`) follow the design mockups and are
+/// The Browse tokens (`side` … `ring_hover`) follow the design mockups and are
 /// `0xRRGGBBAA` values for `gpui::rgba`. The older `0xRRGGBB` tokens below them
 /// serve the Stage and overlays until those areas move to the new tokens.
 #[derive(Clone, Copy)]
@@ -31,13 +31,15 @@ pub struct Theme {
     /// Row and button hover wash.
     pub hover: u32,
     pub field: u32,
+    /// A tile whose thumbnail hasn't arrived.
+    pub ph: u32,
     /// Menus and popovers.
     pub sheet: u32,
+    /// Pointer-hover ring on tiles (D7).
+    pub ring_hover: u32,
 
     pub bg: u32,
     pub surface: u32,
-    pub tile: u32,
-    pub tile_folder: u32,
     pub tile_media: u32,
     pub border: u32,
     pub text: u32,
@@ -47,7 +49,6 @@ pub struct Theme {
     pub text_hint: u32,
     pub accent: u32,
     pub accent_soft: u32,
-    pub name_idle: u32,
     pub btn: u32,
     pub btn_active: u32,
     pub btn_hover: u32,
@@ -59,6 +60,9 @@ pub struct Theme {
     pub lightbox: u32,
     pub on_accent: u32,
 }
+
+/// Star badge amber, the same in both themes.
+pub const STAR: u32 = 0xffb224ff;
 
 thread_local! {
     static CURRENT: Cell<Theme> = const { Cell::new(Theme::DARK) };
@@ -79,12 +83,12 @@ impl Theme {
         rowsel: 0xffffff1a,
         hover: 0xffffff0f,
         field: 0x1f1f23ff,
+        ph: 0x1f1f23ff,
         sheet: 0x232327ff,
+        ring_hover: 0xffffff6b,
 
         bg: 0x141416,
         surface: 0x1b1b1e,
-        tile: 0x222226,
-        tile_folder: 0x1f1f23,
         tile_media: 0x1f1f23,
         border: 0x28282c,
         text: 0xececef,
@@ -94,7 +98,6 @@ impl Theme {
         text_hint: 0x5a5a62,
         accent: 0xf0f0f0,
         accent_soft: 0xd0d0d0,
-        name_idle: 0x8a8a92,
         btn: 0x2e2e33,
         btn_active: 0x3a3a40,
         btn_hover: 0x34343a,
@@ -121,12 +124,12 @@ impl Theme {
         rowsel: 0x00000013,
         hover: 0x0000000b,
         field: 0xffffffff,
+        ph: 0xececefff,
         sheet: 0xf6f6f7ff,
+        ring_hover: 0x00000052,
 
         bg: 0xffffff,
         surface: 0xf3f3f5,
-        tile: 0xe4e4e8,
-        tile_folder: 0xececef,
         tile_media: 0xececef,
         border: 0xe0e0e3,
         text: 0x1d1d1f,
@@ -136,7 +139,6 @@ impl Theme {
         text_hint: 0xa8a8b0,
         accent: 0x1d1d1f,
         accent_soft: 0x3a3a3e,
-        name_idle: 0x5f5f67,
         btn: 0xffffff,
         btn_active: 0xe4e4e8,
         btn_hover: 0xececf0,
