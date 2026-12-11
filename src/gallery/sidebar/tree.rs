@@ -23,6 +23,10 @@ fn folder_name(path: &Path) -> String {
 }
 
 impl Gallery {
+    pub(crate) fn tree_children(&self, dir: &Path) -> Option<Vec<PathBuf>> {
+        self.sidebar.children.get(dir).cloned()
+    }
+
     /// Read `dir`'s subfolders in the background, then one level beyond them.
     pub(crate) fn load_tree_children(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         self.read_children(dir, true, cx);

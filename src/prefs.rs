@@ -22,6 +22,8 @@ pub struct Prefs {
     /// Sidebar width in points; `None` is the 216 pt default.
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
+    /// The folder Browse showed last, restored at launch when still in the library.
+    pub last_view: Option<PathBuf>,
 }
 
 impl Default for Prefs {
@@ -41,6 +43,7 @@ impl Default for Prefs {
             favorites: Vec::new(),
             sidebar_width: None,
             sidebar_hidden: false,
+            last_view: None,
         }
     }
 }
@@ -109,6 +112,8 @@ impl Prefs {
                                 value.parse().ok().filter(|w: &f32| w.is_finite());
                         } else if line == "sidebar_hidden=1" {
                             prefs.sidebar_hidden = true;
+                        } else if let Some(value) = line.strip_prefix("last_view=") {
+                            prefs.last_view = Some(PathBuf::from(value));
                         }
                     }
                 },
@@ -186,6 +191,11 @@ impl Prefs {
         }
         if self.sidebar_hidden {
             out.push_str("sidebar_hidden=1\n");
+        }
+        if let Some(path) = &self.last_view {
+            out.push_str("last_view=");
+            out.push_str(&path.to_string_lossy());
+            out.push('\n');
         }
         if let Some((x, y, w, h)) = self.window {
             out.push_str("\n[window]\n");
@@ -298,15 +308,17 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_round_trip() {
+    fn sidebar_and_last_view_round_trip() {
         let prefs = Prefs {
             sidebar_width: Some(260.0),
             sidebar_hidden: true,
+            last_view: Some("/Photos/Trips".into()),
             ..Prefs::default()
         };
         let restored = Prefs::parse(&prefs.serialize());
         assert_eq!(restored.sidebar_width, Some(260.0));
         assert!(restored.sidebar_hidden);
+        assert_eq!(restored.last_view, prefs.last_view);
         assert_eq!(Prefs::parse("").sidebar_width, None);
     }
 

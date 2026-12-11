@@ -5,8 +5,6 @@ use gpui::{
 
 use crate::ui::{btn, Theme};
 
-use crate::media::Entry;
-
 use super::browse::BrowseMenu;
 use super::{DropHint, Gallery};
 
@@ -21,12 +19,6 @@ impl Render for Gallery {
         if self.loading || visible.is_empty() {
             self.queue_thumbs(std::iter::empty(), window, cx);
         }
-        let folders = visible
-            .iter()
-            .filter(|&&index| matches!(self.entries[index], Entry::Folder(_)))
-            .count();
-        let status_left = self.status_left(folders, visible.len().saturating_sub(folders));
-        let status_path = self.status_path();
         let search_open = self.search_open;
         let sidebar_shown = self.sidebar_shown(window);
         let t = Theme::current();
@@ -99,6 +91,8 @@ impl Render for Gallery {
             .on_action(cx.listener(Self::video_volume_down))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::tab_sidebar))
+            .on_action(cx.listener(Self::history_back))
+            .on_action(cx.listener(Self::history_forward))
             .size_full()
             .flex()
             .flex_row()
@@ -133,37 +127,8 @@ impl Render for Gallery {
                     .flex()
                     .flex_col()
                     .min_w_0()
-                    .child(self.render_toolbar(cx))
+                    .child(self.render_titlebar(sidebar_shown, visible.len(), cx))
                     .child(self.render_grid_area(visible, window, cx))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .px_4()
-                            .py_2()
-                            .border_t_1()
-                            .border_color(rgb(t.border))
-                            .bg(rgb(t.surface))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(t.text_muted))
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(status_left),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(t.text_dim))
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(status_path),
-                            ),
-                    )
             }));
 
         let menu = self.browse.menu.clone();
@@ -291,6 +256,9 @@ impl Gallery {
     ) -> AnyElement {
         let height: f32 = window.viewport_size().height.into();
         let (panel, at, corner) = match menu {
+            BrowseMenu::Siblings { crumb, at } => {
+                (self.render_siblings_menu(&crumb, cx), at, Corner::TopLeft)
+            }
             BrowseMenu::Libraries => (
                 self.render_library_menu(window, cx),
                 point(px(14.), px(84.)),

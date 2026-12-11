@@ -13,6 +13,8 @@ pub struct Theme {
     pub side: u32,
     /// Raised cards: folder tiles, menus' inner rows, unreadable tiles.
     pub panel: u32,
+    /// The lit segment in a segmented control.
+    pub raise: u32,
     /// Hairlines between regions.
     pub line: u32,
     /// Stronger hairlines: menu borders, field borders, digit badges.
@@ -28,6 +30,7 @@ pub struct Theme {
     pub rowsel: u32,
     /// Row and button hover wash.
     pub hover: u32,
+    pub field: u32,
     /// Menus and popovers.
     pub sheet: u32,
 
@@ -65,6 +68,7 @@ impl Theme {
     pub const DARK: Self = Self {
         side: 0x1b1b1eff,
         panel: 0x222226ff,
+        raise: 0x38383eff,
         line: 0xffffff13,
         line2: 0xffffff24,
         tx: 0xececefff,
@@ -74,6 +78,7 @@ impl Theme {
         selbg: 0x0a84ff3d,
         rowsel: 0xffffff1a,
         hover: 0xffffff0f,
+        field: 0x1f1f23ff,
         sheet: 0x232327ff,
 
         bg: 0x141416,
@@ -105,6 +110,7 @@ impl Theme {
     pub const LIGHT: Self = Self {
         side: 0xf3f3f5ff,
         panel: 0xffffffff,
+        raise: 0xffffffff,
         line: 0x00000016,
         line2: 0x00000026,
         tx: 0x1d1d1fff,
@@ -114,6 +120,7 @@ impl Theme {
         selbg: 0x007aff24,
         rowsel: 0x00000013,
         hover: 0x0000000b,
+        field: 0xffffffff,
         sheet: 0xf6f6f7ff,
 
         bg: 0xffffff,

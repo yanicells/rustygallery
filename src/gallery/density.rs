@@ -14,14 +14,6 @@ impl Density {
         }
     }
 
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Small => "S",
-            Self::Medium => "M",
-            Self::Large => "L",
-        }
-    }
-
     pub(crate) fn as_pref(self) -> &'static str {
         match self {
             Self::Small => "small",

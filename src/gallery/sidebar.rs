@@ -11,9 +11,11 @@ use gpui::{
 };
 
 use crate::media::FolderCount;
-use crate::ui::{icon_button, Icon, Theme, SIDEBAR_AUTOHIDE, SIDEBAR_MAX, SIDEBAR_MIN, SIDEBAR_W};
+use crate::ui::{
+    icon_button, Icon, Theme, SIDEBAR_AUTOHIDE, SIDEBAR_MAX, SIDEBAR_MIN, SIDEBAR_W, TITLEBAR_H,
+};
 
-use super::browse::BrowseMenu;
+use super::browse::{drag_region, BrowseMenu};
 use super::{About, Gallery, SidebarTab, ToggleSidebar};
 
 mod library;
@@ -178,6 +180,23 @@ impl Gallery {
             .border_color(rgba(t.line))
             .text_size(px(13.))
             .text_color(rgba(t.tx))
+            .child(
+                div()
+                    .h(px(TITLEBAR_H - 2.))
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .pt(px(14.))
+                    .pr(px(10.))
+                    .on_mouse_down(MouseButton::Left, |e, window, _| drag_region(e, window))
+                    .child(
+                        icon_button("side-toggle", Icon::Sidebar, true, "Hide Sidebar ⌃⌘S")
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_sidebar(&ToggleSidebar, window, cx)
+                            })),
+                    ),
+            )
             .child(
                 div()
                     .id("sidebar-scroll")

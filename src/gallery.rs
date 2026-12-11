@@ -7,7 +7,7 @@ use std::{
 
 use gpui::{
     actions, prelude::*, Context, FocusHandle, Image, PathPromptOptions, Pixels, Point,
-    ScrollHandle, SharedString, Subscription, UniformListScrollHandle, Window,
+    ScrollHandle, Subscription, UniformListScrollHandle, Window,
 };
 
 use crate::media::{
@@ -34,7 +34,6 @@ mod search;
 mod sidebar;
 mod sort;
 mod toast;
-mod toolbar;
 mod video;
 mod view;
 mod viewer;
@@ -119,6 +118,8 @@ actions!(
         About,
         ToggleSidebar,
         SidebarTab,
+        HistoryBack,
+        HistoryForward,
     ]
 );
 
@@ -302,6 +303,7 @@ impl Gallery {
         gallery._quit = Some(cx.on_app_quit(|this, _| {
             this.stop_slideshow();
             this.dispose_video();
+            this.prefs.save();
             async {}
         }));
         gallery._activation = Some(cx.observe_window_activation(window, |this, window, cx| {
@@ -317,7 +319,12 @@ impl Gallery {
         }));
         let closing = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            closing.update(cx, |this, cx| this.hide_playback(cx)).ok();
+            closing
+                .update(cx, |this, cx| {
+                    this.hide_playback(cx);
+                    this.prefs.save();
+                })
+                .ok();
             true
         });
         if std::env::args().nth(1).is_some() {
@@ -470,19 +477,10 @@ impl Gallery {
         self.layout(window).0
     }
 
-    fn can_go_up(&self) -> bool {
-        !self.prefs.flat_mode && self.folder != self.root
-    }
-
+    /// `⌘↑`: on the Stage it closes the Stage first, as Esc does (D18).
     fn go_up(&mut self, _: &GoUp, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_go_up() {
-            return;
-        }
-        if let Some(parent) = self.folder.parent() {
-            if parent.starts_with(&self.root) || parent == self.root {
-                self.begin_load(parent.to_path_buf(), cx);
-            }
-        }
+        self.close_stage(cx);
+        self.go_parent(cx);
     }
 
     fn open_entry(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -1220,7 +1218,7 @@ impl Gallery {
         cx.notify();
     }
 
-    fn entry_path(&self, i: usize) -> Option<PathBuf> {
+    pub(crate) fn entry_path(&self, i: usize) -> Option<PathBuf> {
         self.entries.get(i).map(|e| e.path().to_path_buf())
     }
 
@@ -1274,52 +1272,6 @@ impl Gallery {
             .collect::<Vec<_>>()
             .join("\n");
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-    }
-
-    fn thumb_progress(&self) -> Option<(usize, usize)> {
-        let total = self.thumb_demand.len();
-        if total == 0 {
-            return None;
-        }
-        let done = self
-            .thumb_demand
-            .iter()
-            .filter(|path| self.thumbs.contains_key(*path) || self.failed_thumbs.contains(*path))
-            .count();
-        Some((done, total))
-    }
-
-    fn status_left(&self, folders: usize, media: usize) -> SharedString {
-        if self.loading {
-            return "Loading…".into();
-        }
-        let mut parts = Vec::new();
-        if self.prefs.flat_mode {
-            parts.push(format!("{media} media"));
-        } else {
-            parts.push(format!("{folders} folders · {media} media"));
-        }
-        if !self.checked.is_empty() {
-            parts.push(format!("{} selected", self.checked.len()));
-        }
-        if let Some(Clip::Cut(paths)) = &self.clip {
-            parts.push(format!("{} cut", paths.len()));
-        }
-        if let Some((done, total)) = self.thumb_progress() {
-            if done < total {
-                parts.push(format!("thumbs {done}/{total} nearby"));
-            }
-        }
-        parts.join(" · ").into()
-    }
-
-    fn status_path(&self) -> SharedString {
-        if let Some(i) = self.focused {
-            if let Some(entry) = self.entries.get(i) {
-                return entry.path().display().to_string().into();
-            }
-        }
-        self.folder.display().to_string().into()
     }
 
     fn entry_file_name(entry: &Entry) -> String {
@@ -1487,44 +1439,6 @@ impl Gallery {
         };
         self.context = None;
         self.open_name(NameKind::NewFolderIn(folder.path), window, cx);
-    }
-
-    fn breadcrumb_parts(&self) -> Vec<(SharedString, Option<PathBuf>)> {
-        let root_label: SharedString = self
-            .root
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("library")
-            .to_string()
-            .into();
-        let mut parts = vec![(
-            root_label,
-            if self.folder == self.root {
-                None
-            } else {
-                Some(self.root.clone())
-            },
-        )];
-        let Ok(rel) = self.folder.strip_prefix(&self.root) else {
-            return parts;
-        };
-        let mut acc = self.root.clone();
-        for comp in rel.components() {
-            acc.push(comp);
-            let label: SharedString = comp.as_os_str().to_string_lossy().into_owned().into();
-            let current = acc == self.folder;
-            parts.push((label, if current { None } else { Some(acc.clone()) }));
-        }
-        parts
-    }
-
-    fn open_crumb(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if path == self.folder {
-            return;
-        }
-        if path == self.root || path.starts_with(&self.root) {
-            self.begin_load(path, cx);
-        }
     }
 }
 

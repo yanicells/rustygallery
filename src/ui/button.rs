@@ -90,15 +90,6 @@ pub fn seg_disabled(
         .child(label.into())
 }
 
-/// Quiet caption inside a `segmented` group, naming what its controls change.
-pub fn seg_label(label: impl Into<SharedString>) -> impl IntoElement {
-    div()
-        .px_2()
-        .text_xs()
-        .text_color(rgb(Theme::current().text_faint))
-        .child(label.into())
-}
-
 /// A 28 pt square icon button in titlebar style, shared by the titlebar and
 /// the sidebar.
 pub fn icon_button(

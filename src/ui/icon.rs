@@ -33,11 +33,18 @@ macro_rules! icons {
 icons! {
     Check => "check",
     ChevronDown => "chevron-down",
+    ChevronLeft => "chevron-left",
     ChevronRight => "chevron-right",
     Folder => "folder",
     Gear => "gear",
     Help => "help",
+    Image => "image",
+    Pin => "pin",
     Plus => "plus",
+    Search => "search",
+    Sidebar => "sidebar",
+    Star => "star",
+    Video => "video",
 }
 
 /// Serves the embedded icons to GPUI's `svg()` element.

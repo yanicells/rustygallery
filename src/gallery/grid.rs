@@ -75,6 +75,10 @@ impl Gallery {
     ) -> UniformList {
         let (columns, tile) = self.layout(window);
         let row_height = tile + NAME_GAP + NAME_HEIGHT + GAP;
+        if self.take_pending_scroll() {
+            self.grid_focus = self.focused;
+            self.grid_columns = columns;
+        }
         if self.grid_focus != self.focused || self.grid_columns != columns {
             if let Some(position) = self
                 .focused
