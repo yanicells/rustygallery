@@ -131,6 +131,10 @@ impl Gallery {
             .chrome
             .drawn()
             .then(|| self.render_video_chrome(index, item, window, cx));
+        let resume_pill = self
+            .video
+            .resume_pill
+            .map(|pos| self.render_resume_pill(pos, cx));
         let speed_menu = self
             .video
             .speed_menu_open
@@ -148,6 +152,7 @@ impl Gallery {
             .children(poster)
             .child(self.render_media_hits(cx))
             .children(chrome)
+            .children(resume_pill)
             .children(speed_menu)
             .children(osd)
             .into_any_element()
@@ -628,6 +633,76 @@ impl Gallery {
                                 this.drag_video_volume(fraction as f32, cx);
                             }
                         }),
+                    ),
+            )
+    }
+
+    /// Status-slot resume pill (top-centre, 58 px from top, outside scrims; D10, §7).
+    fn render_resume_pill(&self, position: f64, cx: &Context<Self>) -> impl IntoElement {
+        let hours = self
+            .video
+            .player
+            .as_ref()
+            .and_then(|p| p.snapshot().duration)
+            .is_some_and(|d| d >= 3600.0);
+        let at = time::clock(position, hours, false);
+        div()
+            .absolute()
+            .top(px(58.0))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                pill()
+                    .id("video-resume-pill")
+                    .occlude()
+                    .pl(px(14.0))
+                    .pr(px(6.0))
+                    .py(px(5.0))
+                    .gap(px(10.0))
+                    .text_size(px(12.5))
+                    .map(with_tabular)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(white(0.92))
+                            .child(format!("Resumed at {at}")),
+                    )
+                    .child(
+                        div()
+                            .id("video-start-over")
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .px(px(9.0))
+                            .py(px(4.0))
+                            .rounded(px(7.0))
+                            .bg(white(0.12))
+                            .border_1()
+                            .border_color(white(0.14))
+                            .hover(|s| s.bg(white(0.22)))
+                            .cursor_pointer()
+                            .text_size(px(12.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(white(0.96))
+                            .child("Start over")
+                            .child(
+                                div()
+                                    .px(px(5.0))
+                                    .py(px(1.0))
+                                    .rounded(px(4.0))
+                                    .border_1()
+                                    .border_color(white(0.22))
+                                    .text_size(px(10.5))
+                                    .text_color(white(0.75))
+                                    .child("Home"),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.restart_video_from_start(cx);
+                            })),
                     ),
             )
     }

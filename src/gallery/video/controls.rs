@@ -324,13 +324,26 @@ impl Gallery {
         self.step_video_speed(1, cx);
     }
 
+    pub(super) fn restart_video_from_start(&mut self, cx: &mut Context<Self>) {
+        if self.player_shortcuts_blocked() || self.selected_video_path().is_none() {
+            return;
+        }
+        self.dismiss_resume_pill();
+        if let Some(path) = self.video.identity.as_ref().map(|id| id.path.clone()) {
+            if self.video.positions.clear_clip(&path) {
+                self.sync_persisted_positions();
+            }
+        }
+        self.seek_video(0.0, cx);
+    }
+
     pub(in crate::gallery) fn video_seek_start(
         &mut self,
         _: &VideoSeekStart,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.seek_video(0.0, cx);
+        self.restart_video_from_start(cx);
     }
 
     pub(in crate::gallery) fn video_seek_end(

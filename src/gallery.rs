@@ -252,8 +252,7 @@ impl Gallery {
         let sort = SortKey::from_pref(&prefs.sort);
         let sort_desc = prefs.sort_desc;
         let sidebar = SidebarState::new(prefs.sidebar_width, prefs.sidebar_hidden);
-        let video =
-            VideoViewState::new(cx.weak_entity(), prefs.video_volume, prefs.video_muted, cx);
+        let video = VideoViewState::new(cx.weak_entity(), &prefs, cx);
         let mut gallery = Self {
             root: folder.clone(),
             folder: folder.clone(),
@@ -325,7 +324,7 @@ impl Gallery {
         }));
         gallery._quit = Some(cx.on_app_quit(|this, _| {
             this.stop_slideshow();
-            this.dispose_video();
+            this.close_video(VideoClose::Leave);
             this.prefs.save();
             async {}
         }));

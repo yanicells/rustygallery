@@ -16,17 +16,20 @@ use crate::media::{
     video::{should_auto_loop, LayerHost, PlaybackState, VideoPlayer, VideoSnapshot},
     Entry, MediaKind,
 };
+use crate::prefs::Prefs;
 
 use super::Gallery;
 
 mod chrome;
 mod controls;
 mod playhead;
+pub(in crate::gallery) mod positions;
 pub(in crate::gallery) mod time;
 mod view;
 
 use chrome::Chrome;
 use playhead::Playhead;
+use positions::{PositionStore, SavedPosition};
 use view::STAGE_BG;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -111,6 +114,11 @@ pub(super) struct VideoViewState {
     /// Transient centered OSD pill (speed, volume, seek, loop).
     osd: Option<String>,
     osd_gen: u64,
+    /// Status-slot resume pill ("Resumed at 1:04 · Start over [Home]"), 4 s (§7).
+    resume_pill: Option<f64>,
+    resume_pill_gen: u64,
+    /// In-session + persisted clip positions (D45, §7).
+    pub(in crate::gallery) positions: PositionStore,
     /// True after a frame step until play/seek/clip-change, showing tenths on the clock.
     stepping_tenths: bool,
     last_frame_step: Option<Instant>,
@@ -146,11 +154,19 @@ pub(super) fn speed_label(rate: f32) -> String {
 impl VideoViewState {
     pub(super) fn new(
         gallery: WeakEntity<Gallery>,
-        volume: f32,
-        muted: bool,
+        prefs: &Prefs,
         cx: &mut Context<Gallery>,
     ) -> Self {
         let playhead = cx.new(|_| Playhead::new(gallery));
+        let persisted = prefs
+            .video_positions
+            .iter()
+            .map(|(path, position, duration)| SavedPosition {
+                path: path.clone(),
+                position: *position,
+                duration: *duration,
+            })
+            .collect();
         Self {
             generation: 0,
             identity: None,
@@ -162,14 +178,17 @@ impl VideoViewState {
             first_frame: false,
             first_frame_wait: None,
             rendered: VideoSnapshot::default(),
-            volume: volume.clamp(0.0, 1.0),
-            muted,
+            volume: prefs.video_volume.clamp(0.0, 1.0),
+            muted: prefs.video_muted,
             volume_dragging: false,
             rate: 1.0,
             speed_menu_open: false,
             loop_override: None,
             osd: None,
             osd_gen: 0,
+            resume_pill: None,
+            resume_pill_gen: 0,
+            positions: PositionStore::new(persisted),
             stepping_tenths: false,
             last_frame_step: None,
             resume: None,
@@ -196,6 +215,59 @@ impl Gallery {
         self.video.volume_dragging = false;
         self.video.osd = None;
         self.video.osd_gen += 1;
+        self.dismiss_resume_pill();
+    }
+
+    pub(super) fn dismiss_resume_pill(&mut self) {
+        self.video.resume_pill = None;
+        self.video.resume_pill_gen += 1;
+    }
+
+    fn show_resume_pill(&mut self, position: f64, cx: &mut Context<Self>) {
+        self.video.resume_pill = Some(position);
+        self.video.resume_pill_gen += 1;
+        let gen = self.video.resume_pill_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(4)).await;
+            this.update(cx, |this, cx| {
+                if this.video.resume_pill_gen == gen {
+                    this.video.resume_pill = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn sync_persisted_positions(&mut self) {
+        self.prefs.video_positions = self
+            .video
+            .positions
+            .persisted()
+            .iter()
+            .map(|e| (e.path.clone(), e.position, e.duration))
+            .collect();
+        self.prefs.save();
+    }
+
+    fn record_live_video_position(&mut self) {
+        let Some((player, identity)) = self.video.player.as_ref().zip(self.video.identity.as_ref())
+        else {
+            return;
+        };
+        let snap = player.snapshot();
+        if snap.state == PlaybackState::Failed {
+            return;
+        }
+        let ended = snap.state == PlaybackState::Ended;
+        if self
+            .video
+            .positions
+            .record(&identity.path, snap.position, snap.duration, ended)
+        {
+            self.sync_persisted_positions();
+        }
     }
 
     pub(super) fn close_video_menus(&mut self, cx: &mut Context<Self>) -> bool {
@@ -288,6 +360,7 @@ impl Gallery {
     /// Closes the player for `close`, keeping where it stood only when the
     /// same clip comes back (see `kept_position`).
     pub(super) fn close_video(&mut self, close: VideoClose) {
+        self.record_live_video_position();
         let live = self
             .video
             .player
@@ -319,6 +392,7 @@ impl Gallery {
         self.video.volume_dragging = false;
         self.video.stepping_tenths = false;
         self.video.last_frame_step = None;
+        self.dismiss_resume_pill();
     }
 
     /// Hiding retains the selection and position, but reopening native
@@ -370,6 +444,11 @@ impl Gallery {
             .resume
             .take()
             .filter(|resume| resume.path == path);
+        let saved_resume = if resume.is_none() {
+            self.video.positions.get(&path)
+        } else {
+            None
+        };
         let identity = SessionId {
             path,
             generation: self.video.generation,
@@ -391,6 +470,9 @@ impl Gallery {
                 let autoplay = resume.as_ref().is_none_or(|r| r.playing);
                 if let Some(resume) = resume {
                     player.seek(resume.position);
+                } else if let Some(saved_pos) = saved_resume {
+                    player.seek(saved_pos);
+                    self.show_resume_pill(saved_pos, cx);
                 }
                 if autoplay {
                     player.play();
@@ -470,6 +552,13 @@ impl Gallery {
         match need {
             RenderNeed::Stage => {
                 self.video.rendered = player.snapshot().clone();
+                if self.video.rendered.state == PlaybackState::Ended {
+                    if let Some(path) = self.video.identity.as_ref().map(|id| id.path.clone()) {
+                        if self.video.positions.clear_clip(&path) {
+                            self.sync_persisted_positions();
+                        }
+                    }
+                }
                 if matches!(
                     self.video.rendered.state,
                     PlaybackState::Paused | PlaybackState::Ended
