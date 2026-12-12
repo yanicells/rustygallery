@@ -1,5 +1,7 @@
 mod fs;
 mod ignore;
+#[cfg(target_os = "macos")]
+mod image_io;
 mod preview;
 mod scan;
 mod thumbs;

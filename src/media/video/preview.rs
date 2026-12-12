@@ -13,7 +13,7 @@ use std::{
 use gpui::RenderImage;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2_av_foundation::{AVAssetImageGenerator, AVURLAsset};
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     kCGColorSpaceSRGB, CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo,
     CGImageByteOrderInfo,
@@ -80,7 +80,7 @@ struct Worker {
 
 impl Worker {
     fn run(self) {
-        let Some(generator) = Generator::open(&self.path) else {
+        let Some(generator) = Generator::open(&self.path, MAX_EDGE) else {
             return;
         };
         let count = self.buckets.lock().map_or(0, |b| b.len());
@@ -106,14 +106,14 @@ impl Worker {
 struct Generator(Retained<AVAssetImageGenerator>);
 
 impl Generator {
-    fn open(path: &Path) -> Option<Self> {
+    fn open(path: &Path, edge: f64) -> Option<Self> {
         let url = file_url(path).ok()?;
         // SAFETY: Objects are created and used on this one thread only.
         unsafe {
             let asset = AVURLAsset::URLAssetWithURL_options(&url, None);
             let generator = AVAssetImageGenerator::assetImageGeneratorWithAsset(&asset);
             generator.setAppliesPreferredTrackTransform(true);
-            generator.setMaximumSize(CGSize::new(MAX_EDGE, MAX_EDGE));
+            generator.setMaximumSize(CGSize::new(edge, edge));
             generator.setRequestedTimeToleranceBefore(kCMTimePositiveInfinity);
             generator.setRequestedTimeToleranceAfter(kCMTimePositiveInfinity);
             Some(Self(generator))
@@ -121,22 +121,32 @@ impl Generator {
     }
 
     /// Keyframe-tolerance decode (~5x faster than exact).
-    fn thumb(&self, seconds: f64) -> Option<HoverThumb> {
-        autoreleasepool(|_| {
-            // SAFETY: Worker-thread generator call with a finite time.
-            let image = unsafe {
-                // Synchronous call is intentional: this thread exists to wait.
-                #[allow(deprecated)]
-                self.0
-                    .copyCGImageAtTime_actualTime_error(
-                        CMTime::with_seconds(seconds, 600),
-                        std::ptr::null_mut(),
-                    )
-                    .ok()?
-            };
-            render_image(&image)
-        })
+    fn frame(&self, seconds: f64) -> Option<Retained<CGImage>> {
+        // SAFETY: Worker-thread generator call with a finite time. Waiting
+        // synchronously here keeps the decode inside the worker limit.
+        #[allow(deprecated)]
+        unsafe {
+            self.0
+                .copyCGImageAtTime_actualTime_error(
+                    CMTime::with_seconds(seconds, 600),
+                    std::ptr::null_mut(),
+                )
+                .ok()
+        }
     }
+
+    fn thumb(&self, seconds: f64) -> Option<HoverThumb> {
+        autoreleasepool(|_| render_image(&*self.frame(seconds)?))
+    }
+}
+
+/// Use the same orientation and keyframe tolerance as hover previews.
+pub(in crate::media) fn poster(path: &Path, edge: u32) -> Option<CFRetained<CGImage>> {
+    autoreleasepool(|_| {
+        Generator::open(path, f64::from(edge))?
+            .frame(0.)
+            .map(Into::into)
+    })
 }
 
 /// Draws `image` into a BGRA buffer, the pixel order GPUI's `RenderImage` uses.
