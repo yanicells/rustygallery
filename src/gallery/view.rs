@@ -28,7 +28,10 @@ impl Render for Gallery {
         let t = Theme::current();
         let video_stage = self.video_stage_up();
 
-        let key_context = if self.shortcuts_open {
+        let sorting = matches!(self.browse.menu, Some(BrowseMenu::Sort { .. }));
+        let key_context = if sorting {
+            "SortMenu"
+        } else if self.shortcuts_open {
             "Gallery"
         } else if self.selected_video_path().is_some() && !self.player_shortcuts_blocked() {
             "Gallery Video"
@@ -41,6 +44,7 @@ impl Render for Gallery {
         let root = div()
             .id("gallery")
             .key_context(key_context)
+            .when(sorting, |s| s.on_key_down(cx.listener(Self::sort_key_down)))
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::close_viewer))
             .on_action(cx.listener(Self::next_item))
@@ -309,6 +313,11 @@ impl Gallery {
                 Corner::TopLeft,
             ),
             BrowseMenu::Pin { index, at } => (self.render_pin_menu(index, cx), at, Corner::TopLeft),
+            BrowseMenu::Sort { active } => (
+                self.render_sort_menu(active, cx),
+                point(window.viewport_size().width - px(12.), px(46.)),
+                Corner::TopRight,
+            ),
             BrowseMenu::Settings => (
                 self.render_settings_menu(cx),
                 point(px(8.), px(height - 48.)),

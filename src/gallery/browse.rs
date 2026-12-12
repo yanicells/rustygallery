@@ -14,6 +14,7 @@ mod crumbs;
 mod history;
 mod pill;
 mod selection;
+mod sort_menu;
 mod start;
 mod summary;
 mod titlebar;
@@ -27,11 +28,20 @@ pub(crate) use titlebar::drag_region;
 #[derive(Clone, PartialEq)]
 pub(crate) enum BrowseMenu {
     /// Siblings of `crumb`, opened from the `›` before it (D8).
-    Siblings { crumb: PathBuf, at: Point<Pixels> },
+    Siblings {
+        crumb: PathBuf,
+        at: Point<Pixels>,
+    },
     /// The ▾ library switcher (D6).
     Libraries,
     /// A pin's context menu.
-    Pin { index: usize, at: Point<Pixels> },
+    Pin {
+        index: usize,
+        at: Point<Pixels>,
+    },
+    Sort {
+        active: Option<usize>,
+    },
     /// The footer's appearance and video settings.
     Settings,
 }
