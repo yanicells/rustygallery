@@ -84,16 +84,20 @@ impl Gallery {
         let Some(BrowseMenu::Sort { active }) = &mut self.browse.menu else {
             return;
         };
+        let modifiers = event.keystroke.modifiers;
+        let has_cmd = modifiers.platform || modifiers.control || modifiers.alt;
         let count = KEYS.len() + DIRECTIONS.len();
         match event.keystroke.key.as_str() {
             "escape" => self.close_browse_menu(cx),
+            _ if has_cmd => return,
             "enter" | "space" => {
                 if let Some(i) = *active {
                     self.choose_sort(i, cx);
                 }
             }
-            "up" | "left" => *active = Some((active.unwrap_or(0) + count - 1) % count),
-            "down" | "right" | "tab" => *active = Some(active.map_or(0, |i| (i + 1) % count)),
+            "up" | "left" => *active = Some(step_active(*active, count, false)),
+            "tab" if modifiers.shift => *active = Some(step_active(*active, count, false)),
+            "down" | "right" | "tab" => *active = Some(step_active(*active, count, true)),
             _ => return,
         }
         cx.stop_propagation();
@@ -129,5 +133,27 @@ impl Gallery {
                     .map(|(i, label)| row(KEYS.len() + i, label, self.sort_desc as usize == i)),
             )
             .into_any_element()
+    }
+}
+
+fn step_active(current: Option<usize>, count: usize, forward: bool) -> usize {
+    if forward {
+        current.map_or(0, |i| (i + 1) % count)
+    } else {
+        (current.unwrap_or(0) + count - 1) % count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::step_active;
+
+    #[test]
+    fn sort_menu_navigation_wraps_in_both_directions() {
+        assert_eq!(step_active(None, 6, true), 0);
+        assert_eq!(step_active(Some(5), 6, true), 0);
+        assert_eq!(step_active(None, 6, false), 5);
+        assert_eq!(step_active(Some(0), 6, false), 5);
+        assert_eq!(step_active(Some(3), 6, false), 2);
     }
 }

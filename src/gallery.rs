@@ -1179,6 +1179,7 @@ impl Gallery {
             self.close_search(&CloseSearch, window, cx);
             return;
         }
+        self.browse.menu = None;
         self.search_open = true;
         self.search_query.clear();
         self.search_choice = 0;

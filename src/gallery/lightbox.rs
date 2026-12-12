@@ -92,7 +92,7 @@ impl Gallery {
                 .into_any_element();
         };
         if self.viewer.peek {
-            return self.render_peek(source, item.modified, item.name.clone(), cx);
+            return self.render_peek(source, self.preview_gen, item.name.clone(), cx);
         }
 
         let zoom = self.viewer.zoom;
@@ -139,7 +139,7 @@ impl Gallery {
                     .min_h_0()
                     .child(self.render_lightbox_body(
                         source,
-                        item.modified,
+                        self.preview_gen,
                         zoom,
                         pan,
                         mode,
@@ -167,7 +167,7 @@ impl Gallery {
     fn render_peek(
         &self,
         source: ImageSource,
-        modified: u64,
+        generation: u64,
         name: SharedString,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
@@ -188,7 +188,7 @@ impl Gallery {
             .child(
                 img(source)
                     .with_fallback(preview_unavailable)
-                    .id(("peek-img", modified))
+                    .id(("peek-img", generation))
                     .w_full()
                     .h_full()
                     .object_fit(ObjectFit::Contain),
@@ -459,7 +459,7 @@ impl Gallery {
     fn render_lightbox_body(
         &self,
         source: ImageSource,
-        modified: u64,
+        generation: u64,
         zoom: f32,
         pan: gpui::Point<gpui::Pixels>,
         mode: ViewMode,
@@ -474,7 +474,7 @@ impl Gallery {
         let image = if let Some(frame) = still {
             match mode {
                 ViewMode::Fit => img(frame)
-                    .id(("full-pause", modified))
+                    .id(("full-pause", generation))
                     .absolute()
                     .top_0()
                     .left_0()
@@ -482,7 +482,7 @@ impl Gallery {
                     .object_fit(ObjectFit::Contain)
                     .into_any_element(),
                 ViewMode::Fill => img(frame)
-                    .id(("full-pause-fill", modified))
+                    .id(("full-pause-fill", generation))
                     .absolute()
                     .top_0()
                     .left_0()
@@ -492,7 +492,7 @@ impl Gallery {
                 ViewMode::Actual => {
                     let (w, h) = self.viewer.px.unwrap_or((800, 600));
                     img(frame)
-                        .id(("full-pause-actual", modified))
+                        .id(("full-pause-actual", generation))
                         .w(px(w as f32 * zoom))
                         .h(px(h as f32 * zoom))
                         .into_any_element()
@@ -502,7 +502,7 @@ impl Gallery {
             match mode {
                 ViewMode::Fit => img(source)
                     .with_fallback(preview_unavailable)
-                    .id(("full", modified))
+                    .id(("full", generation))
                     .absolute()
                     .top_0()
                     .left_0()
@@ -511,7 +511,7 @@ impl Gallery {
                     .into_any_element(),
                 ViewMode::Fill => img(source)
                     .with_fallback(preview_unavailable)
-                    .id(("full-fill", modified))
+                    .id(("full-fill", generation))
                     .absolute()
                     .top_0()
                     .left_0()
@@ -522,7 +522,7 @@ impl Gallery {
                     let (w, h) = self.viewer.px.unwrap_or((800, 600));
                     img(source)
                         .with_fallback(preview_unavailable)
-                        .id(("full-actual", modified))
+                        .id(("full-actual", generation))
                         .w(px(w as f32 * zoom))
                         .h(px(h as f32 * zoom))
                         .into_any_element()
