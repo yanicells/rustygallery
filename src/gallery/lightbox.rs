@@ -1,4 +1,4 @@
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{
     canvas, div, img, point, prelude::*, px, relative, rgb, Bounds, Context, ImageSource,
@@ -66,7 +66,21 @@ impl Gallery {
             return self.render_video(index, item, window, cx);
         }
         let t = Theme::current();
-        let Some(source) = self.viewer.source.clone() else {
+        // Keep the grid thumbnail on screen until the original decodes. Only
+        // substitute while pending, so a decode error still shows the fallback.
+        let thumb = self.thumbs.get(&item.path).cloned();
+        let source = match (self.viewer.source.clone(), thumb) {
+            (None, Some(thumb)) => Some(ImageSource::from(thumb)),
+            (Some(ImageSource::Resource(path)), Some(thumb)) => {
+                Some(ImageSource::Custom(Arc::new(move |window, cx| {
+                    window
+                        .use_asset::<gpui::ImgResourceLoader>(&path, cx)
+                        .or_else(|| thumb.clone().get_render_image(window, cx).map(Ok))
+                })))
+            }
+            (source, _) => source,
+        };
+        let Some(source) = source else {
             return div()
                 .absolute()
                 .inset_0()
