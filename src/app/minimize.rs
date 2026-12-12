@@ -44,8 +44,9 @@ pub(crate) fn install(handle: WindowHandle<Shell>, cx: &mut App) {
     }
     cx.spawn(async move |cx| {
         while minimized.next().await.is_some() {
-            let _ = cx
-                .update(|cx| update_gallery(handle, cx, |gallery, _, cx| gallery.pause_video(cx)));
+            let _ = cx.update(|cx| {
+                update_gallery(handle, cx, |gallery, _, cx| gallery.pause_playback(cx))
+            });
         }
     })
     .detach();

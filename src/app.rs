@@ -21,6 +21,31 @@ mod test_mode;
 gpui::actions!(gallery, [CloseWindow, Hide, Show]);
 
 #[cfg(target_os = "macos")]
+fn deminiaturize(window: &gpui::Window) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSView;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    if MainThreadMarker::new().is_none() {
+        return;
+    }
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return;
+    };
+    // SAFETY: GPUI keeps this NSView alive while the window is open, and
+    // the main-thread check above makes AppKit access valid.
+    let view = unsafe { appkit.ns_view.cast::<NSView>().as_ref() };
+    if let Some(native_window) = view.window() {
+        if native_window.isMiniaturized() {
+            native_window.deminiaturize(None);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
 pub(crate) fn reopen(cx: &mut App) {
     if test_mode::enabled() {
         return;
@@ -28,6 +53,7 @@ pub(crate) fn reopen(cx: &mut App) {
     if let Some(handle) = cx.windows().iter().find_map(|w| w.downcast::<Shell>()) {
         test_mode::activate(cx);
         let _ = shell::update_gallery(handle, cx, |gallery, window, cx| {
+            deminiaturize(window);
             gallery.show_playback(cx);
             test_mode::activate_window(window);
         });
@@ -35,14 +61,16 @@ pub(crate) fn reopen(cx: &mut App) {
 }
 
 #[cfg(target_os = "macos")]
-fn install_window_actions(gallery: &gpui::Entity<Gallery>, cx: &mut App) {
-    let close = gallery.downgrade();
+fn install_window_actions(handle: gpui::WindowHandle<Shell>, cx: &mut App) {
     cx.on_action(move |_: &CloseWindow, cx| {
-        let _ = close.update(cx, Gallery::close_window);
+        let _ = shell::update_gallery(handle, cx, |gallery, window, cx| {
+            gallery.close_window(window, cx);
+        });
     });
-    let hide = gallery.downgrade();
     cx.on_action(move |_: &Hide, cx| {
-        let _ = hide.update(cx, Gallery::close_window);
+        let _ = shell::update_gallery(handle, cx, |gallery, window, cx| {
+            gallery.hide_window(window, cx);
+        });
     });
     cx.on_action(|_: &Show, cx| cx.defer(reopen));
 }
@@ -134,13 +162,14 @@ pub fn start(folder: PathBuf, cx: &mut App) {
                 #[cfg(target_os = "macos")]
                 fullscreen::enable(window);
                 let gallery = cx.new(|cx| Gallery::new(folder.clone(), window, cx));
-                #[cfg(target_os = "macos")]
-                install_window_actions(&gallery, cx);
                 menus::install(&gallery, cx);
                 cx.new(|cx| Shell::new(gallery, cx))
             },
         )
         .unwrap();
+
+    #[cfg(target_os = "macos")]
+    install_window_actions(handle, cx);
 
     // Re-activate after the window exists so the macOS menu bar
     // switches away from the parent (Terminal / IDE) to this app.

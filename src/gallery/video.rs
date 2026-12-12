@@ -421,13 +421,20 @@ impl Gallery {
         cx.notify();
     }
 
-    /// Pauses a playing video, for example when the window is minimized.
-    #[cfg(target_os = "macos")]
-    pub(crate) fn pause_video(&mut self, cx: &mut Context<Self>) {
+    /// Pauses a playing video and stops any slideshow, without hiding playback.
+    pub(crate) fn pause_playback(&mut self, cx: &mut Context<Self>) {
+        let mut changed = false;
+        if self.slideshow {
+            self.stop_slideshow();
+            changed = true;
+        }
         if let Some(player) = self.video.player.as_mut() {
             player.pause();
             self.wake_chrome(cx);
             self.notify_playhead(cx);
+            changed = true;
+        }
+        if changed {
             cx.notify();
         }
     }

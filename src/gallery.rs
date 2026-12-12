@@ -348,8 +348,8 @@ impl Gallery {
             }
         }));
         let closing = cx.weak_entity();
-        window.on_window_should_close(cx, move |_, cx| {
-            let _ = closing.update(cx, Self::close_window);
+        window.on_window_should_close(cx, move |window, cx| {
+            let _ = closing.update(cx, |this, cx| this.close_window(window, cx));
             !cfg!(target_os = "macos")
         });
         if std::env::args().nth(1).is_some() {
@@ -360,9 +360,25 @@ impl Gallery {
         gallery
     }
 
-    pub(crate) fn close_window(&mut self, cx: &mut Context<Self>) {
-        self.hide_playback(cx);
+    pub(crate) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_fullscreen() {
+            // AppKit ignores `NSApp.hide:` on a native fullscreen window; exit
+            // fullscreen instead of wedging `playback_hidden` while visible.
+            self.pause_playback(cx);
+            self.prefs.save();
+            window.toggle_fullscreen();
+            return;
+        }
+        self.hide_window(window, cx);
+    }
+
+    pub(crate) fn hide_window(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.prefs.save();
+        if window.is_fullscreen() {
+            self.pause_playback(cx);
+            return;
+        }
+        self.hide_playback(cx);
         // Keep the single window alive for Dock and Spotlight reopens.
         #[cfg(target_os = "macos")]
         cx.hide();
