@@ -44,6 +44,7 @@ pub(crate) struct SidebarState {
     /// Recent libraries' last cached totals, read when the switcher opens.
     library_totals: HashMap<PathBuf, FolderCount>,
     places: HashMap<PathBuf, PlaceState>,
+    open_recent_gen: u64,
 }
 
 impl SidebarState {

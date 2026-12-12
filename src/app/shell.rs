@@ -3,7 +3,9 @@
 //! GPUI re-renders every ancestor of a notified view, and the playhead is not
 //! a descendant of the gallery.
 
-use gpui::{div, prelude::*, AnyView, App, Context, Entity, StyleRefinement, Window, WindowHandle};
+#[cfg(target_os = "macos")]
+use gpui::WindowHandle;
+use gpui::{div, prelude::*, AnyView, App, Context, Entity, StyleRefinement, Window};
 
 use crate::gallery::Gallery;
 

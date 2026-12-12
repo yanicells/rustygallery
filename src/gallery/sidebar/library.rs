@@ -12,7 +12,7 @@ use gpui::{
 use crate::gallery::browse::{cached_total, group, BrowseMenu, LitRow};
 use crate::gallery::{Gallery, ToggleVideoPref};
 
-use super::PlaceState;
+use super::{places::place_state, PlaceState};
 use crate::ui::{
     fit, icon, menu_header, menu_item, menu_panel, menu_separator, text_tooltip, text_width, Icon,
     Theme,
@@ -40,13 +40,36 @@ impl Gallery {
     }
 
     pub(crate) fn open_recent(&mut self, path: &Path, cx: &mut Context<Self>) {
-        match self.place(path) {
-            PlaceState::Ready => self.switch_library(path.to_path_buf(), cx),
-            PlaceState::Missing => self.pick_folder(cx),
-            PlaceState::Offline => {
-                self.show_toast(format!("{} is not connected", display_name(path)), None, cx)
-            }
-        }
+        // Probe off the main thread so File › Open Recent never acts on a stale
+        // cache (before the first refresh or after an eject) or blocks on a
+        // dead mount.
+        self.sidebar.open_recent_gen += 1;
+        let generation = self.sidebar.open_recent_gen;
+        let target = path.to_path_buf();
+        cx.spawn(async move |this, cx| {
+            let probe = target.clone();
+            let state = cx
+                .background_spawn(async move { place_state(&probe) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.sidebar.places.insert(target.clone(), state);
+                if this.sidebar.open_recent_gen != generation {
+                    cx.notify();
+                    return;
+                }
+                match state {
+                    PlaceState::Ready => this.switch_library(target, cx),
+                    PlaceState::Missing => this.pick_folder(cx),
+                    PlaceState::Offline => this.show_toast(
+                        format!("{} is not connected", display_name(&target)),
+                        None,
+                        cx,
+                    ),
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The ▾ switcher. Opening it reads each recent library's cached total

@@ -106,10 +106,7 @@ impl Gallery {
     }
 
     pub(super) fn cycle_sort(&mut self, _: &CycleSort, _: &mut Window, cx: &mut Context<Self>) {
-        self.sort = self.sort.next();
-        self.apply_sort();
-        self.persist_sort();
-        cx.notify();
+        self.set_sort(self.sort.next(), self.sort_desc, cx);
     }
 
     pub(super) fn toggle_sort_dir(
@@ -118,7 +115,16 @@ impl Gallery {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sort_desc = !self.sort_desc;
+        self.set_sort(self.sort, !self.sort_desc, cx);
+    }
+
+    pub(super) fn set_sort(&mut self, key: SortKey, desc: bool, cx: &mut Context<Self>) {
+        if (self.sort, self.sort_desc) == (key, desc) {
+            cx.notify();
+            return;
+        }
+        self.sort = key;
+        self.sort_desc = desc;
         self.apply_sort();
         self.persist_sort();
         cx.notify();

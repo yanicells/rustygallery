@@ -51,7 +51,8 @@ impl Gallery {
             .then(|| count_label(self.own_count(), has_subfolders, self.filter, shown));
         let lead = if sidebar_shown { 10. } else { LIGHTS_W + 32. };
         // Back/forward, the 8 pt spacer, trailing padding and the row's gaps.
-        let fixed = lead + 2. * 28. + 8. + 12. + 6. * 6.;
+        let (sort, sort_width) = self.sort_button(window, cx);
+        let fixed = lead + 2. * 28. + 8. + 12. + 7. * 6. + sort_width;
         let room = f32::from(window.viewport_size().width)
             - self.sidebar_width(window)
             - fixed
@@ -121,8 +122,8 @@ impl Gallery {
             })
             .child(div().flex_1().min_w(px(8.)).h_full())
             .when(!first_launch, |s| {
-                s.child(self.render_chips(collapse.icon_chips, cx)).child(
-                    if collapse.search_button {
+                s.child(self.render_chips(collapse.icon_chips, cx))
+                    .child(if collapse.search_button {
                         icon_button("search-button", Icon::Search, true, "Search ⌘K")
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -131,8 +132,8 @@ impl Gallery {
                             .into_any_element()
                     } else {
                         self.render_search_entry(cx)
-                    },
-                )
+                    })
+                    .child(sort)
             })
     }
 

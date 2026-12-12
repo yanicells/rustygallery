@@ -10,6 +10,8 @@ mod preview;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{probe_video_duration, LayerHost, VideoPlayer};
 #[cfg(target_os = "macos")]
+pub(super) use preview::poster;
+#[cfg(target_os = "macos")]
 pub(crate) use preview::PreviewStrip;
 
 /// Wakes the owner after a native state change. Called from any thread.

@@ -45,7 +45,11 @@ pub fn load_or_make_thumb(path: &Path) -> Option<Arc<Image>> {
         }
     }
 
-    let Some(bytes) = preview_jpeg(path, THUMB_MAX) else {
+    #[cfg(target_os = "macos")]
+    let native = super::image_io::thumbnail(path, THUMB_MAX);
+    #[cfg(not(target_os = "macos"))]
+    let native = None;
+    let Some(bytes) = native.or_else(|| preview_jpeg(path, THUMB_MAX)) else {
         remember_failure(key);
         return None;
     };

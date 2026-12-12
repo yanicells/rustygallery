@@ -2,7 +2,7 @@ use gpui::{AppContext, Context, ImageSource};
 
 use crate::media::{display_source, first_frame_image, is_animated, Entry, MediaKind};
 
-use super::{assets, Gallery};
+use super::Gallery;
 
 impl Gallery {
     /// Convert previews off the UI thread; discard results after navigation.
@@ -26,9 +26,6 @@ impl Gallery {
             self.prepare_video(cx);
             return;
         }
-        // Paths key GPUI's cached pixels and decode failures. Refresh even after a
-        // folder reload has reset the viewer, including rotation and file repair.
-        assets::release_image(ImageSource::from(path.clone()), cx);
         let generation = self.preview_gen;
 
         cx.spawn(async move |this, cx| {
@@ -49,7 +46,9 @@ impl Gallery {
                     && matches!(current, Some(Entry::Media(m)) if m.path == path && m.kind == MediaKind::Image)
                 {
                     let source = ImageSource::from(source);
-                    assets::release_image(source.clone(), cx);
+                    // Forget stale path failures after edits. The old viewer already
+                    // released its texture; fetching it here would start a new decode.
+                    source.remove_asset(cx);
                     this.viewer.source = Some(source);
                     this.viewer.px = dimensions;
                     this.viewer.still = still;

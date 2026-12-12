@@ -122,7 +122,7 @@ pub(crate) fn is_media_path(path: &Path) -> bool {
     media_kind(path).is_some()
 }
 
-pub(super) fn media_kind(path: &Path) -> Option<MediaKind> {
+pub(crate) fn media_kind(path: &Path) -> Option<MediaKind> {
     let ext = path.extension()?.to_str()?;
     if IMAGE_EXTS.iter().any(|e| ext.eq_ignore_ascii_case(e)) {
         Some(MediaKind::Image)
