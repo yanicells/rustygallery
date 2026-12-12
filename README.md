@@ -35,9 +35,9 @@ cargo run --release --locked -- ~/Pictures
 
 Opens the first available recent or saved folder when no usable path is passed. Otherwise it uses the checkout's `media` directory if present, then Pictures or your home directory. Unavailable libraries and stars remain saved for when their drive reconnects.
 
-The `.app` lives in the menu bar; Show/Hide, Open Folder, Saved, Recents, and a random starred preview are on the status item. Closing the window hides the app; Show restores it. Quit exits.
+On macOS, gallery appears in the Dock and ⌘Tab. Launch it from Spotlight, Finder, or the Dock to bring its window to the front. Use **File → Open Folder…** (⌘O) to pick a library or **File → Open Recent** to open a pinned or recent folder.
 
-Hiding or closing the window stops video audio and the slideshow. Showing a selected video leaves it paused; press Play to reopen playback.
+The red close button, ⌘W, and **gallery → Hide gallery** (⌘H) hide the window, pause video, and stop the slideshow. Click the Dock icon or launch gallery again to return to the same window. Press Play to resume video or ⌘Q to quit gallery.
 
 ## Build the macOS app
 
@@ -90,7 +90,7 @@ Bindings live in `~/Library/Application Support/rusty-gallery/keys.txt` (created
 | --- | --- |
 | Open Folder / ⌘O | Pick a library |
 | ← Back / ⌘↑ / Backspace | Parent folder |
-| Save / File → Save Library | Pin current library |
+| File → Pin Folder | Pin or unpin the current folder |
 | ⌘D | Duplicate selected files |
 | Folders / All files / `F` | Browse vs recursive |
 | Click / Enter / Space | Open folder or media |
@@ -107,6 +107,7 @@ Bindings live in `~/Library/Application Support/rusty-gallery/keys.txt` (created
 | ⌘⇧T | Cycle theme |
 | Sidebar → Video / ⌘⇧V | In-app video / system player |
 | `1` `2` `3` | Density |
+| ⌘W / ⌘H | Hide the window and pause playback (macOS) |
 | ⌘Q | Quit |
 
 ## Formats
