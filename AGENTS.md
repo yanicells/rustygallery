@@ -22,7 +22,7 @@ Do a **structure pass** first (see the refactor issue). Prefer scoped modules ov
 src/
   main.rs          # process entry only
   app.rs           # window, menus, keys, folder resolve
-  app/             # tray / process chrome
+  app/             # menus, keys, window lifecycle
   gallery.rs       # entity, actions, load/nav
   gallery/         # density, viewer, grid, lightbox, shell view
   media.rs         # types / scan / thumbs re-exports

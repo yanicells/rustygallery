@@ -166,7 +166,6 @@ enum ReloadOpen {
     #[default]
     FocusOnly,
     RestoreViewer,
-    Explicit,
 }
 
 impl ReloadOpen {
@@ -174,7 +173,6 @@ impl ReloadOpen {
         match self {
             Self::FocusOnly => false,
             Self::RestoreViewer => video::opens_inline(kind, video_inline),
-            Self::Explicit => true,
         }
     }
 }
@@ -351,13 +349,8 @@ impl Gallery {
         }));
         let closing = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            closing
-                .update(cx, |this, cx| {
-                    this.hide_playback(cx);
-                    this.prefs.save();
-                })
-                .ok();
-            true
+            let _ = closing.update(cx, Self::close_window);
+            !cfg!(target_os = "macos")
         });
         if std::env::args().nth(1).is_some() {
             gallery.prefs.mark_opened();
@@ -365,6 +358,14 @@ impl Gallery {
         gallery.launch(cx);
         gallery.start_watch(cx);
         gallery
+    }
+
+    pub(crate) fn close_window(&mut self, cx: &mut Context<Self>) {
+        self.hide_playback(cx);
+        self.prefs.save();
+        // Keep the single window alive for Dock and Spotlight reopens.
+        #[cfg(target_os = "macos")]
+        cx.hide();
     }
 
     fn persist_window(&mut self, window: &Window) {
@@ -471,12 +472,8 @@ impl Gallery {
                             &this.entries[i],
                             Entry::Media(m) if reopen.allows(m.kind, this.prefs.video_inline)
                         ) {
-                            if reopen == ReloadOpen::Explicit {
-                                this.open_entry(i, cx);
-                            } else {
-                                this.selected = Some(i);
-                                this.prepare_preview(cx);
-                            }
+                            this.selected = Some(i);
+                            this.prepare_preview(cx);
                         }
                     } else if !this.entries.is_empty() {
                         this.focused = Some(0);
@@ -1113,21 +1110,6 @@ impl Gallery {
         )
     }
 
-    pub(crate) fn tray_open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.dispose_video();
-        self.stop_slideshow();
-        if path.is_dir() {
-            self.switch_library(path, cx);
-            return;
-        }
-        let Some(parent) = path.parent().map(|p| p.to_path_buf()) else {
-            return;
-        };
-        self.switch_library(parent, cx);
-        self.reload_focus = Some(path);
-        self.reload_open = ReloadOpen::Explicit;
-    }
-
     pub(super) fn play_in_system(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.selected.and_then(|i| match self.entries.get(i) {
             Some(Entry::Media(m)) if m.kind == MediaKind::Video => Some(m.path.clone()),
@@ -1519,13 +1501,10 @@ mod tests {
     }
 
     #[test]
-    fn only_explicit_reloads_open_videos_with_the_system_preference() {
-        assert!(ReloadOpen::Explicit.allows(MediaKind::Video, false));
+    fn reloads_only_restore_inline_media() {
         assert!(!ReloadOpen::RestoreViewer.allows(MediaKind::Video, false));
         assert!(ReloadOpen::RestoreViewer.allows(MediaKind::Video, true));
         for video_inline in [false, true] {
-            assert!(ReloadOpen::Explicit.allows(MediaKind::Video, video_inline));
-            assert!(ReloadOpen::Explicit.allows(MediaKind::Image, video_inline));
             assert!(ReloadOpen::RestoreViewer.allows(MediaKind::Image, video_inline));
             assert!(!ReloadOpen::FocusOnly.allows(MediaKind::Video, video_inline));
             assert!(!ReloadOpen::FocusOnly.allows(MediaKind::Image, video_inline));

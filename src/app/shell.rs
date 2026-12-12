@@ -17,11 +17,6 @@ impl Shell {
         let playhead = gallery.read(cx).playhead_view();
         Self { gallery, playhead }
     }
-
-    #[cfg(target_os = "macos")]
-    pub(crate) fn gallery(&self) -> &Entity<Gallery> {
-        &self.gallery
-    }
 }
 
 impl Render for Shell {
