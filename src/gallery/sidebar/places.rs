@@ -21,7 +21,7 @@ pub(crate) enum PlaceState {
     Missing,
 }
 
-fn place_state(path: &Path) -> PlaceState {
+pub(super) fn place_state(path: &Path) -> PlaceState {
     if path.is_dir() {
         return PlaceState::Ready;
     }
