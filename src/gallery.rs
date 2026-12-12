@@ -437,17 +437,16 @@ impl Gallery {
         let ignore = self.prefs.ignore.clone();
         cx.notify();
 
+        // Start listing immediately, overlapping the initial window layout.
+        let listing = cx.background_spawn(async move {
+            if flat {
+                scan_folder_recursive(&folder, &ignore)
+            } else {
+                scan_browse(&folder, &ignore)
+            }
+        });
         cx.spawn(async move |this, cx| {
-            let entries = cx
-                .background_spawn(async move {
-                    if flat {
-                        scan_folder_recursive(&folder, &ignore)
-                    } else {
-                        scan_browse(&folder, &ignore)
-                    }
-                })
-                .await;
-
+            let entries = listing.await;
             this.update(cx, |this, cx| {
                 if this.load_gen != gen {
                     return;

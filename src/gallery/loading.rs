@@ -1,6 +1,6 @@
 use gpui::{App, AppContext, Context, ImageSource, Window};
 
-use crate::media::{load_or_make_thumb, video::probe_video_duration, Entry, MediaKind};
+use crate::media::{load_or_make_thumb, media_kind, video::probe_video_duration, Entry, MediaKind};
 
 use super::{assets, Gallery};
 
@@ -64,10 +64,8 @@ impl Gallery {
 
     fn start_thumb_jobs(&mut self, cx: &mut Context<Self>) {
         while let Some(request) = self.thumb_requests.next_request() {
-            let need_duration = !self.video_durations.contains_key(&request.path)
-                && self.entries.iter().any(|e| {
-                    matches!(e, Entry::Media(m) if m.kind == MediaKind::Video && m.path == request.path)
-                });
+            let need_duration = media_kind(&request.path) == Some(MediaKind::Video)
+                && !self.video_durations.contains_key(&request.path);
             cx.spawn(async move |this, cx| {
                 let id = request.id;
                 let (thumb, duration) = cx
