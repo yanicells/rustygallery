@@ -36,7 +36,6 @@ info = {
     "CFBundleIconFile": "gallery",
     "CFBundlePackageType": "APPL",
     "LSMinimumSystemVersion": "13.0",
-    "LSUIElement": True,
     "NSHighResolutionCapable": True,
 }
 pathlib.Path(sys.argv[1]).write_bytes(plistlib.dumps(info))

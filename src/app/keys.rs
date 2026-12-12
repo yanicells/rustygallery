@@ -104,6 +104,10 @@ pagedown Browse PageDown
 /// Bindings added after the first keymap shipped. Older key files get each
 /// one whose key isn't already used in its own context or in `Gallery`.
 const ADDED_DEFAULTS: &[(&str, &str, &str)] = &[
+    #[cfg(target_os = "macos")]
+    ("cmd-w", "*", "CloseWindow"),
+    #[cfg(target_os = "macos")]
+    ("cmd-h", "*", "Hide"),
     ("shift-left", "Video", "VideoSeekBack"),
     ("shift-right", "Video", "VideoSeekForward"),
     ("k", "Video", "VideoTogglePlayback"),
@@ -385,6 +389,10 @@ fn binding(keys: &str, context: Option<&str>, action: &str) -> Option<KeyBinding
 pub(super) fn action_named(name: &str) -> Option<Box<dyn Action>> {
     Some(match name {
         "Quit" => Box::new(Quit),
+        #[cfg(target_os = "macos")]
+        "CloseWindow" => Box::new(super::CloseWindow),
+        #[cfg(target_os = "macos")]
+        "Hide" => Box::new(super::Hide),
         "OpenFolder" => Box::new(OpenFolder),
         "GoUp" => Box::new(GoUp),
         "CloseViewer" => Box::new(CloseViewer),

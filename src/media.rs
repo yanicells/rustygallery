@@ -13,7 +13,7 @@ pub(crate) use fs::{
 };
 pub(crate) use ignore::default_ignore_list;
 pub(crate) use preview::display_source;
-pub use preview::{is_animated, preview_jpeg};
+pub use preview::is_animated;
 pub(crate) use scan::stamp_entries;
 pub use scan::{listing_stamp, scan_browse, scan_folder_recursive};
 pub use thumbs::{first_frame_image, load_or_make_thumb};

@@ -24,8 +24,36 @@ pub(crate) mod keys;
 mod minimize;
 mod shell;
 mod test_mode;
+
 #[cfg(target_os = "macos")]
-mod tray;
+gpui::actions!(gallery, [CloseWindow, Hide, Show]);
+
+#[cfg(target_os = "macos")]
+pub(crate) fn reopen(cx: &mut App) {
+    if test_mode::enabled() {
+        return;
+    }
+    if let Some(handle) = cx.windows().iter().find_map(|w| w.downcast::<Shell>()) {
+        test_mode::activate(cx);
+        let _ = shell::update_gallery(handle, cx, |gallery, window, cx| {
+            gallery.show_playback(cx);
+            test_mode::activate_window(window);
+        });
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn install_window_actions(gallery: &gpui::Entity<Gallery>, cx: &mut App) {
+    let close = gallery.downgrade();
+    cx.on_action(move |_: &CloseWindow, cx| {
+        let _ = close.update(cx, Gallery::close_window);
+    });
+    let hide = gallery.downgrade();
+    cx.on_action(move |_: &Hide, cx| {
+        let _ = hide.update(cx, Gallery::close_window);
+    });
+    cx.on_action(|_: &Show, cx| cx.defer(reopen));
+}
 
 pub(crate) fn is_hidden() -> bool {
     #[cfg(target_os = "macos")]
@@ -96,7 +124,9 @@ pub fn start(folder: PathBuf, cx: &mut App) {
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),
-                MenuItem::action("Quit", Quit),
+                #[cfg(target_os = "macos")]
+                MenuItem::action("Hide gallery", Hide),
+                MenuItem::action("Quit gallery", Quit),
             ],
         },
         Menu {
@@ -111,6 +141,10 @@ pub fn start(folder: PathBuf, cx: &mut App) {
                 MenuItem::separator(),
                 MenuItem::action("Reveal in Finder", RevealInFinder),
                 MenuItem::action("Copy Path", CopyPath),
+                #[cfg(target_os = "macos")]
+                MenuItem::separator(),
+                #[cfg(target_os = "macos")]
+                MenuItem::action("Close Window", CloseWindow),
             ],
         },
         Menu {
@@ -177,6 +211,11 @@ pub fn start(folder: PathBuf, cx: &mut App) {
                 MenuItem::action("Rotate Right", RotateRight),
             ],
         },
+        #[cfg(target_os = "macos")]
+        Menu {
+            name: "Window".into(),
+            items: vec![MenuItem::action("Show gallery", Show)],
+        },
         Menu {
             name: "Help".into(),
             items: vec![MenuItem::action("Keyboard Shortcuts", ToggleShortcuts)],
@@ -208,6 +247,8 @@ pub fn start(folder: PathBuf, cx: &mut App) {
                 #[cfg(target_os = "macos")]
                 fullscreen::enable(window);
                 let gallery = cx.new(|cx| Gallery::new(folder.clone(), window, cx));
+                #[cfg(target_os = "macos")]
+                install_window_actions(&gallery, cx);
                 cx.new(|cx| Shell::new(gallery, cx))
             },
         )
@@ -220,10 +261,6 @@ pub fn start(folder: PathBuf, cx: &mut App) {
 
     #[cfg(target_os = "macos")]
     minimize::install(handle, cx);
-    #[cfg(target_os = "macos")]
-    tray::install(handle, cx);
-    #[cfg(not(target_os = "macos"))]
-    let _ = handle;
 }
 
 fn restore_bounds(cx: &App) -> Bounds<Pixels> {

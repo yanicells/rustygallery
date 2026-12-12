@@ -36,7 +36,7 @@ def coverage(distance: float) -> float:
     return max(0.0, min(1.0, 0.5 - distance))
 
 
-def paint(size: int, template: bool) -> list[tuple[int, int, int, int]]:
+def paint(size: int) -> list[tuple[int, int, int, int]]:
     half = size / 2
     outer = size * 0.32
     inner = size * 0.17
@@ -48,9 +48,6 @@ def paint(size: int, template: bool) -> list[tuple[int, int, int, int]]:
             py = y + 0.5 - half
             distance = math.hypot(px, py)
             ring = coverage(distance - outer) * (1 - coverage(distance - inner))
-            if template:
-                out.append((0, 0, 0, round(255 * ring)))
-                continue
             qx = abs(px) - (half - radius)
             qy = abs(py) - (half - radius)
             tile = coverage(math.hypot(max(qx, 0), max(qy, 0)) + min(max(qx, qy), 0) - radius)
@@ -63,9 +60,8 @@ def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     sizes = (16, 32, 64, 128, 256, 512, 1024)
     for size in sizes:
-        png(OUT / f"icon_{size}.png", paint(size, False), size)
-    png(OUT / "tray_template.png", paint(32, True), 32)
-    png(OUT / "app.png", paint(256, False), 256)
+        png(OUT / f"icon_{size}.png", paint(size), size)
+    png(OUT / "app.png", paint(256), 256)
 
     iconset = OUT / "gallery.iconset"
     iconset.mkdir(exist_ok=True)
