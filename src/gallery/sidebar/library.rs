@@ -1,6 +1,9 @@
 //! The library row with its ▾ switcher (D6), and the footer's settings popover.
 
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use gpui::{
     div, prelude::*, px, rgba, AnyElement, AppContext, Context, MouseButton, SharedString, Window,
@@ -32,6 +35,20 @@ fn short_path(path: &Path) -> String {
 }
 
 impl Gallery {
+    pub(crate) fn library_paths(&self) -> (&[PathBuf], &[PathBuf]) {
+        (&self.prefs.saved, &self.prefs.recents)
+    }
+
+    pub(crate) fn open_recent(&mut self, path: &Path, cx: &mut Context<Self>) {
+        match self.place(path) {
+            PlaceState::Ready => self.switch_library(path.to_path_buf(), cx),
+            PlaceState::Missing => self.pick_folder(cx),
+            PlaceState::Offline => {
+                self.show_toast(format!("{} is not connected", display_name(path)), None, cx)
+            }
+        }
+    }
+
     /// The ▾ switcher. Opening it reads each recent library's cached total
     /// in the background; the menu never walks or reads files itself (D6).
     fn toggle_library_menu(&mut self, cx: &mut Context<Self>) {
@@ -261,11 +278,7 @@ impl Gallery {
                             return;
                         }
                         this.browse.menu = None;
-                        if missing {
-                            this.pick_folder(cx);
-                        } else {
-                            this.switch_library(target.clone(), cx);
-                        }
+                        this.open_recent(&target, cx);
                     })),
             );
         }
