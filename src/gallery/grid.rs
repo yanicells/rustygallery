@@ -77,6 +77,22 @@ fn thumb_geometry(viewport: f32, offset: f32, max_offset: f32) -> Option<(f32, f
     Some((top, height))
 }
 
+/// New row index for the first item of the top visible row after a column change.
+fn top_anchor_row(
+    scroll_y: f32,
+    prev_row_height: f32,
+    prev_columns: usize,
+    new_columns: usize,
+    item_count: usize,
+) -> Option<usize> {
+    if prev_columns == 0 || new_columns == 0 || prev_row_height <= 0.0 || item_count == 0 {
+        return None;
+    }
+    let top_row = ((scroll_y - PAD_TOP).max(0.0) / prev_row_height).floor() as usize;
+    let first_item = (top_row.saturating_mul(prev_columns)).min(item_count - 1);
+    Some(first_item / new_columns)
+}
+
 impl Gallery {
     pub(super) fn render_grid(
         &mut self,
@@ -89,18 +105,33 @@ impl Gallery {
         if self.take_pending_scroll() {
             self.grid_focus = self.focused;
             self.grid_columns = columns;
+            self.grid_row_height = row_height;
         }
-        if self.grid_focus != self.focused || self.grid_columns != columns {
+        let columns_changed = self.grid_columns != columns;
+        if self.grid_focus != self.focused || columns_changed {
             if let Some(position) = self
                 .focused
                 .and_then(|index| indices.iter().position(|&i| i == index))
             {
                 self.grid_scroll
                     .scroll_to_item(position / columns, ScrollStrategy::Top);
+            } else if columns_changed {
+                let scroll_y: f32 = (-self.grid_scroll.0.borrow().base_handle.offset().y).into();
+                if let Some(row) = top_anchor_row(
+                    scroll_y,
+                    self.grid_row_height,
+                    self.grid_columns,
+                    columns,
+                    indices.len(),
+                ) {
+                    self.grid_scroll
+                        .scroll_to_item_strict(row, ScrollStrategy::Top);
+                }
             }
             self.grid_focus = self.focused;
             self.grid_columns = columns;
         }
+        self.grid_row_height = row_height;
         let row_count = indices.len().div_ceil(columns);
         let indices: Arc<[usize]> = indices.into();
         let rows = indices.clone();
@@ -190,7 +221,7 @@ impl Gallery {
 
 #[cfg(test)]
 mod tests {
-    use super::{demand_positions, thumb_geometry};
+    use super::{demand_positions, thumb_geometry, top_anchor_row};
 
     #[test]
     fn viewport_demand_preserves_filtered_entry_indices_and_prioritizes_visible_rows() {
@@ -213,5 +244,21 @@ mod tests {
         assert_eq!(thumb_geometry(800.0, 0.0, 0.0), None);
         assert_eq!(thumb_geometry(800.0, 0.0, 800.0), Some((0.0, 400.0)));
         assert_eq!(thumb_geometry(800.0, 800.0, 800.0), Some((400.0, 400.0)));
+    }
+
+    #[test]
+    fn top_anchor_row_tracks_first_item_across_column_changes() {
+        // Row 4 at 5 columns starts at item 20; at 4 columns item 20 is on row 5.
+        assert_eq!(
+            top_anchor_row(14.0 + 4.0 * 166.0, 166.0, 5, 4, 100),
+            Some(5)
+        );
+        // At 6 columns item 20 is on row 3.
+        assert_eq!(
+            top_anchor_row(14.0 + 4.0 * 166.0, 166.0, 5, 6, 100),
+            Some(3)
+        );
+        // Initial layout has no previous column count.
+        assert_eq!(top_anchor_row(0.0, 0.0, 0, 5, 100), None);
     }
 }

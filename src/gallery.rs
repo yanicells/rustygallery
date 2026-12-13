@@ -41,7 +41,6 @@ mod viewer;
 mod watch;
 
 use browse::BrowseState;
-use density::Density;
 use loading::ThumbRequests;
 use ops::{Clip, CollisionAsk, Toast};
 use sidebar::SidebarState;
@@ -74,6 +73,9 @@ actions!(
         DensitySmall,
         DensityMedium,
         DensityLarge,
+        GridZoomIn,
+        GridZoomOut,
+        GridZoomReset,
         ToggleSlideshow,
         ToggleFlat,
         ToggleSaved,
@@ -195,7 +197,8 @@ pub struct Gallery {
     sidebar_scroll: ScrollHandle,
     grid_focus: Option<usize>,
     grid_columns: usize,
-    density: Density,
+    grid_row_height: f32,
+    tile_size: f32,
     focused: Option<usize>,
     checked: BTreeSet<usize>,
     anchor: Option<usize>,
@@ -252,7 +255,7 @@ impl Gallery {
         let search_focus = cx.focus_handle();
         let name_focus = cx.focus_handle();
         let prefs = Prefs::load();
-        let density = Density::from_pref(&prefs.density);
+        let tile_size = prefs.tile_size;
         let sort = SortKey::from_pref(&prefs.sort);
         let sort_desc = prefs.sort_desc;
         let sidebar = SidebarState::new(prefs.sidebar_width, prefs.sidebar_hidden);
@@ -274,7 +277,8 @@ impl Gallery {
             sidebar_scroll: ScrollHandle::new(),
             grid_focus: None,
             grid_columns: 0,
-            density,
+            grid_row_height: 0.0,
+            tile_size,
             focused: None,
             checked: BTreeSet::new(),
             anchor: None,
@@ -441,6 +445,7 @@ impl Gallery {
         self.grid_scroll = UniformListScrollHandle::new();
         self.grid_focus = None;
         self.grid_columns = 0;
+        self.grid_row_height = 0.0;
         self.entries.clear();
         self.focused = None;
         self.checked.clear();
@@ -513,11 +518,7 @@ impl Gallery {
     }
 
     fn layout(&self, window: &Window) -> (usize, f32) {
-        let usable = (self.content_width(window) - PAD * 2.0).max(self.density.target());
-        let target = self.density.target();
-        let cols = ((usable + GAP) / (target + GAP)).floor().max(1.0) as usize;
-        let tile = (usable - GAP * (cols.saturating_sub(1) as f32)) / cols as f32;
-        (cols, tile.max(48.0))
+        density::layout(self.content_width(window), self.tile_size)
     }
 
     fn columns(&self, window: &Window) -> usize {
@@ -838,27 +839,65 @@ impl Gallery {
         .detach();
     }
 
-    fn set_density(&mut self, density: Density, cx: &mut Context<Self>) {
-        // Grid keys do nothing on the Stage, where the grid isn't visible.
-        if self.selected.is_some() {
+    fn set_tile_size(&mut self, size: f32, cx: &mut Context<Self>) {
+        // Grid keys do nothing on the Stage or first-launch screen.
+        if self.selected.is_some() || self.first_launch() {
             return;
         }
-        if self.density != density {
-            self.density = density;
-            self.prefs.density = density.as_pref().to_string();
+        let size = size.max(density::MIN_TILE);
+        if (self.tile_size - size).abs() > f32::EPSILON {
+            self.tile_size = size;
+            self.prefs.tile_size = size;
             self.prefs.save();
             cx.notify();
         }
     }
 
+    pub(crate) fn step_grid_zoom(
+        &mut self,
+        zoom_in: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected.is_some() || self.first_launch() {
+            return;
+        }
+        if let Some(next) = density::step_zoom(self.content_width(window), self.tile_size, zoom_in)
+        {
+            self.set_tile_size(next, cx);
+        }
+    }
+
+    pub(crate) fn grid_zoom_in(
+        &mut self,
+        _: &GridZoomIn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_grid_zoom(true, window, cx);
+    }
+
+    pub(crate) fn grid_zoom_out(
+        &mut self,
+        _: &GridZoomOut,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_grid_zoom(false, window, cx);
+    }
+
+    fn grid_zoom_reset(&mut self, _: &GridZoomReset, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_tile_size(density::DEFAULT_TILE, cx);
+    }
+
     fn density_small(&mut self, _: &DensitySmall, _: &mut Window, cx: &mut Context<Self>) {
-        self.set_density(Density::Small, cx);
+        self.set_tile_size(density::PRESET_SMALL, cx);
     }
     fn density_medium(&mut self, _: &DensityMedium, _: &mut Window, cx: &mut Context<Self>) {
-        self.set_density(Density::Medium, cx);
+        self.set_tile_size(density::PRESET_MEDIUM, cx);
     }
     fn density_large(&mut self, _: &DensityLarge, _: &mut Window, cx: &mut Context<Self>) {
-        self.set_density(Density::Large, cx);
+        self.set_tile_size(density::PRESET_LARGE, cx);
     }
 
     fn toggle_flat(&mut self, _: &ToggleFlat, _: &mut Window, cx: &mut Context<Self>) {

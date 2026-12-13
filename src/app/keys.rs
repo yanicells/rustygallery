@@ -6,15 +6,16 @@ use crate::gallery::{
     About, CloseName, CloseSearch, CloseViewer, ConfirmName, ConfirmSearch, CopyPath,
     CopySelection, CopyTo, CutSelection, CycleSort, CycleTheme, DensityLarge, DensityMedium,
     DensitySmall, Duplicate, ExtendDown, ExtendLeft, ExtendRight, ExtendUp, FilterAll,
-    FilterFavorites, FilterImages, FilterVideos, GoEnd, GoHome, GoUp, HistoryBack, HistoryForward,
-    MoveDown, MoveLeft, MoveRight, MoveTo, MoveToTrash, MoveUp, NewFolder, NextItem, OpenFocused,
-    OpenFolder, PageDown, PageUp, PasteSelection, Quit, RenameFocused, ResetZoom, RevealInFinder,
-    RotateLeft, RotateRight, SelectAll, SidebarTab, ToggleFlat, ToggleFullscreen, ToggleSaved,
-    ToggleSearch, ToggleShortcuts, ToggleSidebar, ToggleSlideshow, ToggleSortDir, ToggleStar,
-    ToggleVideoPref, Undo, VideoFrameBack, VideoFrameForward, VideoMute, VideoSeekBack,
-    VideoSeekBack10, VideoSeekEnd, VideoSeekForward, VideoSeekForward10, VideoSeekStart,
-    VideoSpeedDown, VideoSpeedUp, VideoToggleChrome, VideoToggleLoop, VideoTogglePlayback,
-    VideoVolumeDown, VideoVolumeUp, ViewActual, ViewFill, ViewFit,
+    FilterFavorites, FilterImages, FilterVideos, GoEnd, GoHome, GoUp, GridZoomIn, GridZoomOut,
+    GridZoomReset, HistoryBack, HistoryForward, MoveDown, MoveLeft, MoveRight, MoveTo, MoveToTrash,
+    MoveUp, NewFolder, NextItem, OpenFocused, OpenFolder, PageDown, PageUp, PasteSelection, Quit,
+    RenameFocused, ResetZoom, RevealInFinder, RotateLeft, RotateRight, SelectAll, SidebarTab,
+    ToggleFlat, ToggleFullscreen, ToggleSaved, ToggleSearch, ToggleShortcuts, ToggleSidebar,
+    ToggleSlideshow, ToggleSortDir, ToggleStar, ToggleVideoPref, Undo, VideoFrameBack,
+    VideoFrameForward, VideoMute, VideoSeekBack, VideoSeekBack10, VideoSeekEnd, VideoSeekForward,
+    VideoSeekForward10, VideoSeekStart, VideoSpeedDown, VideoSpeedUp, VideoToggleChrome,
+    VideoToggleLoop, VideoTogglePlayback, VideoVolumeDown, VideoVolumeUp, ViewActual, ViewFill,
+    ViewFit,
 };
 use crate::prefs::Prefs;
 
@@ -100,6 +101,10 @@ home Browse GoHome
 end Browse GoEnd
 pageup Browse PageUp
 pagedown Browse PageDown
+cmd-+ Browse GridZoomIn
+cmd-= Browse GridZoomIn
+cmd-- Browse GridZoomOut
+cmd-0 Browse GridZoomReset
 ? Gallery ToggleShortcuts
 "#;
 
@@ -140,6 +145,10 @@ const ADDED_DEFAULTS: &[(&str, &str, &str)] = &[
     ("end", "Browse", "GoEnd"),
     ("pageup", "Browse", "PageUp"),
     ("pagedown", "Browse", "PageDown"),
+    ("cmd-+", "Browse", "GridZoomIn"),
+    ("cmd-=", "Browse", "GridZoomIn"),
+    ("cmd--", "Browse", "GridZoomOut"),
+    ("cmd-0", "Browse", "GridZoomReset"),
     ("?", "Gallery", "ToggleShortcuts"),
 ];
 
@@ -409,6 +418,9 @@ pub(super) fn action_named(name: &str) -> Option<Box<dyn Action>> {
         "DensitySmall" => Box::new(DensitySmall),
         "DensityMedium" => Box::new(DensityMedium),
         "DensityLarge" => Box::new(DensityLarge),
+        "GridZoomIn" => Box::new(GridZoomIn),
+        "GridZoomOut" => Box::new(GridZoomOut),
+        "GridZoomReset" => Box::new(GridZoomReset),
         "ToggleSlideshow" => Box::new(ToggleSlideshow),
         "ToggleFlat" => Box::new(ToggleFlat),
         "ResetZoom" => Box::new(ResetZoom),
@@ -616,6 +628,29 @@ mod tests {
                     "digit {digit} must never seek, got {action}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn grid_zoom_keys_parse_and_bind_in_browse_only() {
+        let bindings = parse(DEFAULT_KEYS).unwrap();
+        let browse = KeyBindingContextPredicate::parse("Browse").unwrap();
+        for (spec, expected_key, expected_action) in [
+            ("cmd-+", "+", "gallery::GridZoomIn"),
+            ("cmd-=", "=", "gallery::GridZoomIn"),
+            ("cmd--", "-", "gallery::GridZoomOut"),
+            ("cmd-0", "0", "gallery::GridZoomReset"),
+        ] {
+            let parsed = Keystroke::parse(spec).unwrap();
+            assert!(parsed.modifiers.platform, "{spec} must set platform");
+            assert_eq!(parsed.key, expected_key, "{spec} key mismatch");
+            let matches: Vec<_> = bindings
+                .iter()
+                .filter(|b| b.keystrokes().len() == 1 && b.keystrokes()[0].inner() == &parsed)
+                .collect();
+            assert_eq!(matches.len(), 1, "{spec} should bind once");
+            assert_eq!(matches[0].action().name(), expected_action);
+            assert_eq!(matches[0].predicate().as_deref(), Some(&browse));
         }
     }
 }
