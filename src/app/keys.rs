@@ -70,6 +70,8 @@ shift-left Video VideoSeekBack
 shift-right Video VideoSeekForward
 left Video VideoSeekBack
 right Video VideoSeekForward
+cmd-left Video MoveLeft
+cmd-right Video MoveRight
 k Video VideoTogglePlayback
 j Video VideoSeekBack10
 l Video VideoSeekForward10
@@ -110,6 +112,8 @@ const ADDED_DEFAULTS: &[(&str, &str, &str)] = &[
     ("cmd-h", "*", "Hide"),
     ("shift-left", "Video", "VideoSeekBack"),
     ("shift-right", "Video", "VideoSeekForward"),
+    ("cmd-left", "Video", "MoveLeft"),
+    ("cmd-right", "Video", "MoveRight"),
     ("k", "Video", "VideoTogglePlayback"),
     ("j", "Video", "VideoSeekBack10"),
     ("l", "Video", "VideoSeekForward10"),

@@ -158,6 +158,10 @@ const GROUPS: &[ShortcutGroup] = &[
                 actions: &[("Gallery", "NextItem"), ("Video", "VideoTogglePlayback")],
             },
             ShortcutRow {
+                label: "Previous / next item",
+                actions: &[("Video", "MoveLeft"), ("Video", "MoveRight")],
+            },
+            ShortcutRow {
                 label: "Back / forward 5 s",
                 actions: &[("Video", "VideoSeekBack"), ("Video", "VideoSeekForward")],
             },
