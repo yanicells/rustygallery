@@ -999,6 +999,38 @@ impl Gallery {
         .detach();
     }
 
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn on_pinch(
+        &mut self,
+        event: crate::app::pinch::PinchEvent,
+        _window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shortcuts_open
+            || self.about_open
+            || self.search_open
+            || self.name_kind.is_some()
+            || self.collision.is_some()
+            || self.context.is_some()
+            || self.browse.menu.is_some()
+        {
+            return;
+        }
+        if self.selected.is_some() {
+            match event {
+                crate::app::pinch::PinchEvent::Magnify {
+                    delta,
+                    position,
+                    ended,
+                    ..
+                } => self.on_viewer_pinch(delta, ended, position, cx),
+                crate::app::pinch::PinchEvent::SmartMagnify { position } => {
+                    self.on_viewer_smart_magnify(position, cx);
+                }
+            }
+        }
+    }
+
     fn reset_zoom(&mut self, _: &ResetZoom, _: &mut Window, cx: &mut Context<Self>) {
         if self.selected.is_some() && self.selected_video_path().is_none() {
             self.viewer.reset_view();

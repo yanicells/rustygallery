@@ -14,6 +14,7 @@ pub(crate) mod keys;
 mod menus;
 #[cfg(target_os = "macos")]
 mod minimize;
+pub(crate) mod pinch;
 mod shell;
 mod test_mode;
 
@@ -178,6 +179,7 @@ pub fn start(folder: PathBuf, cx: &mut App) {
 
     #[cfg(target_os = "macos")]
     minimize::install(handle, cx);
+    pinch::install(handle, cx);
 }
 
 fn restore_bounds(cx: &App) -> Bounds<Pixels> {

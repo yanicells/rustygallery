@@ -1,5 +1,7 @@
+use std::{cell::Cell, rc::Rc};
+
 use gpui::{
-    point, px, App, Context, ImageSource, MouseButton, MouseDownEvent, MouseMoveEvent,
+    point, px, App, Bounds, Context, ImageSource, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, ScrollWheelEvent, Window,
 };
 
@@ -24,6 +26,8 @@ pub(crate) struct ViewerState {
     pub(crate) anim_paused: bool,
     pub(crate) source: Option<ImageSource>,
     pub(crate) still: Option<std::sync::Arc<gpui::Image>>,
+    /// Painted bounds of the photo body, updated by `lightbox.rs` for pinch anchoring.
+    pub(crate) body_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl Default for ViewerState {
@@ -40,6 +44,7 @@ impl Default for ViewerState {
             anim_paused: false,
             source: None,
             still: None,
+            body_bounds: Rc::new(Cell::new(None)),
         }
     }
 }
@@ -71,6 +76,53 @@ impl ViewerState {
         self.pan.y = local.y - (local.y - self.pan.y) * k;
         self.zoom = zoom;
     }
+
+    fn apply_zoom_factor(&mut self, factor: f32, position: Point<Pixels>, origin: Point<Pixels>) {
+        let old = self.zoom.max(0.01);
+        let min = if self.mode == ViewMode::Actual {
+            0.25
+        } else {
+            1.0
+        };
+        let new = (old * factor).clamp(min, 8.0);
+        self.zoom_around(new, position, origin);
+        // Snap back to exact fit when zooming out to ~1x, without fighting a
+        // slow pinch-out that starts at 1.0 with tiny positive deltas.
+        if self.mode != ViewMode::Actual
+            && (self.zoom <= 1.0 || (factor < 1.0 && self.zoom <= 1.01))
+        {
+            self.zoom = 1.0;
+            self.pan = point(px(0.), px(0.));
+        }
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn apply_pinch(
+        &mut self,
+        delta: f32,
+        ended: bool,
+        position: Point<Pixels>,
+        origin: Point<Pixels>,
+    ) {
+        if delta.is_finite() && delta != 0.0 {
+            let factor = (1.0 + delta).max(0.01);
+            self.apply_zoom_factor(factor, position, origin);
+        }
+        if ended && self.mode != ViewMode::Actual && self.zoom <= 1.01 {
+            self.zoom = 1.0;
+            self.pan = point(px(0.), px(0.));
+        }
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn toggle_smart_magnify(&mut self, position: Point<Pixels>, origin: Point<Pixels>) {
+        if self.mode == ViewMode::Fit && self.zoom <= 1.01 {
+            self.zoom_around(2.0, position, origin);
+        } else {
+            self.mode = ViewMode::Fit;
+            self.reset_view();
+        }
+    }
 }
 
 impl Gallery {
@@ -84,23 +136,65 @@ impl Gallery {
             return;
         }
         cx.stop_propagation();
-        let dy: f32 = match event.delta {
-            gpui::ScrollDelta::Pixels(p) => p.y.into(),
-            gpui::ScrollDelta::Lines(p) => p.y * 40.0,
-        };
-        let factor = if dy > 0.0 { 1.1 } else { 1.0 / 1.1 };
-        let old = self.viewer.zoom.max(0.01);
-        let min = if self.viewer.mode == ViewMode::Actual {
-            0.25
-        } else {
-            1.0
-        };
-        let new = (old * factor).clamp(min, 8.0);
-        self.viewer.zoom_around(new, event.position, body_origin);
-        if self.viewer.mode != ViewMode::Actual && self.viewer.zoom <= 1.01 {
-            self.viewer.zoom = 1.0;
-            self.viewer.pan = point(px(0.), px(0.));
+        if event.modifiers.secondary() {
+            let dy: f32 = match event.delta {
+                gpui::ScrollDelta::Pixels(p) => p.y.into(),
+                gpui::ScrollDelta::Lines(p) => p.y * 40.0,
+            };
+            if dy == 0.0 {
+                return;
+            }
+            let factor = if dy > 0.0 { 1.1 } else { 1.0 / 1.1 };
+            self.viewer
+                .apply_zoom_factor(factor, event.position, body_origin);
+            cx.notify();
+            return;
         }
+        if self.viewer.zoom > 1.0 || self.viewer.mode == ViewMode::Actual {
+            let delta = event.delta.pixel_delta(px(40.));
+            if delta.x != px(0.) || delta.y != px(0.) {
+                self.viewer.pan.x += delta.x;
+                self.viewer.pan.y += delta.y;
+                cx.notify();
+            }
+        }
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(super) fn on_viewer_pinch(
+        &mut self,
+        delta: f32,
+        ended: bool,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected.is_none() || self.selected_video_path().is_some() || self.viewer.peek {
+            return;
+        }
+        let origin = self
+            .viewer
+            .body_bounds
+            .get()
+            .map_or(point(px(0.), px(0.)), |b| b.origin);
+        self.viewer.apply_pinch(delta, ended, position, origin);
+        cx.notify();
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(super) fn on_viewer_smart_magnify(
+        &mut self,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected.is_none() || self.selected_video_path().is_some() || self.viewer.peek {
+            return;
+        }
+        let origin = self
+            .viewer
+            .body_bounds
+            .get()
+            .map_or(point(px(0.), px(0.)), |b| b.origin);
+        self.viewer.toggle_smart_magnify(position, origin);
         cx.notify();
     }
 
@@ -210,5 +304,42 @@ mod tests {
     fn actual_is_distinct_from_fit() {
         assert_ne!(ViewMode::Fit, ViewMode::Actual);
         assert_ne!(ViewMode::Fill, ViewMode::Fit);
+    }
+
+    #[test]
+    fn slow_pinch_out_from_fit_grows_without_snapping_back() {
+        let mut viewer = ViewerState::default();
+        let origin = point(px(0.), px(52.));
+        let cursor = point(px(400.), px(300.));
+        for _ in 0..5 {
+            viewer.apply_pinch(0.005, false, cursor, origin);
+        }
+        assert!(
+            viewer.zoom > 1.02,
+            "expected zoom > 1.02, got {}",
+            viewer.zoom
+        );
+
+        // Pinching back down snaps cleanly to 1.0 with zero pan.
+        viewer.apply_pinch(-0.2, true, cursor, origin);
+        assert_eq!(viewer.zoom, 1.0);
+        assert_eq!(viewer.pan, point(px(0.), px(0.)));
+    }
+
+    #[test]
+    fn smart_magnify_toggles_between_fit_and_2x_around_cursor() {
+        let mut viewer = ViewerState::default();
+        let origin = point(px(0.), px(52.));
+        let cursor = point(px(300.), px(252.));
+        viewer.toggle_smart_magnify(cursor, origin);
+        assert_eq!(viewer.zoom, 2.0);
+        // Cursor local (300, 200) stays anchored under cursor at 2x.
+        assert_eq!(origin.x + viewer.pan.x + px(300.) * viewer.zoom, cursor.x);
+        assert_eq!(origin.y + viewer.pan.y + px(200.) * viewer.zoom, cursor.y);
+
+        viewer.toggle_smart_magnify(cursor, origin);
+        assert_eq!(viewer.mode, ViewMode::Fit);
+        assert_eq!(viewer.zoom, 1.0);
+        assert_eq!(viewer.pan, point(px(0.), px(0.)));
     }
 }
