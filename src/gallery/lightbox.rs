@@ -1,8 +1,8 @@
-use std::{cell::Cell, rc::Rc, sync::Arc};
+use std::sync::Arc;
 
 use gpui::{
-    canvas, div, img, point, prelude::*, px, relative, rgb, Bounds, Context, ImageSource,
-    MouseButton, ObjectFit, Pixels, SharedString, Window,
+    canvas, div, img, point, prelude::*, px, relative, rgb, Context, ImageSource, MouseButton,
+    ObjectFit, SharedString, Window,
 };
 
 use crate::media::{is_animated, Entry, MediaKind};
@@ -114,7 +114,7 @@ impl Gallery {
         let hint = if animated {
             "← → previous / next  ·  Space pause  ·  I info  ·  F full screen  ·  Esc back to grid"
         } else {
-            "← → previous / next  ·  scroll to zoom  ·  I info  ·  F full screen  ·  Esc back to grid"
+            "← → previous / next  ·  pinch or ⌘-scroll to zoom  ·  I info  ·  F full screen  ·  Esc back to grid"
         };
 
         div()
@@ -468,7 +468,7 @@ impl Gallery {
         can_step: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
+        let bounds = self.viewer.body_bounds.clone();
         let painted_bounds = bounds.clone();
         let still = paused.then(|| self.viewer.still.clone()).flatten();
         let image = if let Some(frame) = still {

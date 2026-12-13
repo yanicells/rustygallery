@@ -12,6 +12,27 @@ use super::{Gallery, ToggleShortcuts};
 struct ShortcutRow {
     label: &'static str,
     actions: &'static [(&'static str, &'static str)],
+    extra: &'static [&'static str],
+}
+
+const fn row(label: &'static str, actions: &'static [(&'static str, &'static str)]) -> ShortcutRow {
+    ShortcutRow {
+        label,
+        actions,
+        extra: &[],
+    }
+}
+
+const fn gesture_row(
+    label: &'static str,
+    actions: &'static [(&'static str, &'static str)],
+    extra: &'static [&'static str],
+) -> ShortcutRow {
+    ShortcutRow {
+        label,
+        actions,
+        extra,
+    }
 }
 
 struct ShortcutGroup {
@@ -23,199 +44,137 @@ const GROUPS: &[ShortcutGroup] = &[
     ShortcutGroup {
         title: "Browse",
         rows: &[
-            ShortcutRow {
-                label: "Move focus",
-                actions: &[
+            row(
+                "Move focus",
+                &[
                     ("Gallery", "MoveLeft"),
                     ("Gallery", "MoveRight"),
                     ("Gallery", "MoveUp"),
                     ("Gallery", "MoveDown"),
                 ],
-            },
-            ShortcutRow {
-                label: "Open / quick peek",
-                actions: &[("Gallery", "OpenFocused"), ("Gallery", "NextItem")],
-            },
-            ShortcutRow {
-                label: "Back / forward",
-                actions: &[("Gallery", "HistoryBack"), ("Gallery", "HistoryForward")],
-            },
-            ShortcutRow {
-                label: "Enclosing folder",
-                actions: &[("Gallery", "GoUp")],
-            },
-            ShortcutRow {
-                label: "Toggle sidebar",
-                actions: &[("*", "ToggleSidebar"), ("Browse", "SidebarTab")],
-            },
-            ShortcutRow {
-                label: "Search folder",
-                actions: &[("Gallery", "ToggleSearch")],
-            },
-            ShortcutRow {
-                label: "All / Photos / Videos",
-                actions: &[
+            ),
+            row(
+                "Open / quick peek",
+                &[("Gallery", "OpenFocused"), ("Gallery", "NextItem")],
+            ),
+            row(
+                "Back / forward",
+                &[("Gallery", "HistoryBack"), ("Gallery", "HistoryForward")],
+            ),
+            row("Enclosing folder", &[("Gallery", "GoUp")]),
+            row(
+                "Toggle sidebar",
+                &[("*", "ToggleSidebar"), ("Browse", "SidebarTab")],
+            ),
+            row("Search folder", &[("Gallery", "ToggleSearch")]),
+            row(
+                "All / Photos / Videos",
+                &[
                     ("Gallery", "FilterAll"),
                     ("Gallery", "FilterImages"),
                     ("Gallery", "FilterVideos"),
                 ],
-            },
-            ShortcutRow {
-                label: "Starred filter",
-                actions: &[("Gallery", "FilterFavorites")],
-            },
-            ShortcutRow {
-                label: "Grid size",
-                actions: &[
+            ),
+            row("Starred filter", &[("Gallery", "FilterFavorites")]),
+            gesture_row(
+                "Grid size",
+                &[
                     ("Browse", "GridZoomIn"),
                     ("Browse", "GridZoomOut"),
                     ("Browse", "GridZoomReset"),
                 ],
-            },
-            ShortcutRow {
-                label: "Tile size",
-                actions: &[
+                &["Pinch"],
+            ),
+            row(
+                "Tile size",
+                &[
                     ("Gallery", "DensitySmall"),
                     ("Gallery", "DensityMedium"),
                     ("Gallery", "DensityLarge"),
                 ],
-            },
-            ShortcutRow {
-                label: "Folders / flat view",
-                actions: &[("Gallery", "ToggleFlat")],
-            },
-            ShortcutRow {
-                label: "Select all",
-                actions: &[("Browse", "SelectAll")],
-            },
-            ShortcutRow {
-                label: "Open folder…",
-                actions: &[("Gallery", "OpenFolder")],
-            },
-            ShortcutRow {
-                label: "Move to Trash",
-                actions: &[("Gallery", "MoveToTrash")],
-            },
-            ShortcutRow {
-                label: "Undo",
-                actions: &[("Gallery", "Undo")],
-            },
+            ),
+            row("Folders / flat view", &[("Gallery", "ToggleFlat")]),
+            row("Select all", &[("Browse", "SelectAll")]),
+            row("Open folder…", &[("Gallery", "OpenFolder")]),
+            row("Move to Trash", &[("Gallery", "MoveToTrash")]),
+            row("Undo", &[("Gallery", "Undo")]),
         ],
     },
     ShortcutGroup {
         title: "Viewer",
         rows: &[
-            ShortcutRow {
-                label: "Previous / next",
-                actions: &[("Gallery", "MoveLeft"), ("Gallery", "MoveRight")],
-            },
-            ShortcutRow {
-                label: "Back to grid",
-                actions: &[("Gallery", "CloseViewer")],
-            },
-            ShortcutRow {
-                label: "Next / close peek",
-                actions: &[("Gallery", "NextItem")],
-            },
-            ShortcutRow {
-                label: "Info panel",
-                actions: &[("Gallery", "FilterImages")],
-            },
-            ShortcutRow {
-                label: "Reset zoom",
-                actions: &[("Gallery", "ResetZoom")],
-            },
-            ShortcutRow {
-                label: "Rotate left / right",
-                actions: &[("Gallery", "RotateLeft"), ("Gallery", "RotateRight")],
-            },
-            ShortcutRow {
-                label: "Slideshow",
-                actions: &[("Gallery", "ToggleSlideshow")],
-            },
-            ShortcutRow {
-                label: "Fullscreen",
-                actions: &[
+            row(
+                "Previous / next",
+                &[("Gallery", "MoveLeft"), ("Gallery", "MoveRight")],
+            ),
+            row("Back to grid", &[("Gallery", "CloseViewer")]),
+            row("Next / close peek", &[("Gallery", "NextItem")]),
+            row("Info panel", &[("Gallery", "FilterImages")]),
+            gesture_row("Zoom", &[], &["Pinch", "⌘-scroll"]),
+            gesture_row("Zoom 2× / fit", &[], &["2-finger tap"]),
+            gesture_row("Pan when zoomed", &[], &["Scroll", "Drag"]),
+            row("Reset zoom", &[("Gallery", "ResetZoom")]),
+            row(
+                "Rotate left / right",
+                &[("Gallery", "RotateLeft"), ("Gallery", "RotateRight")],
+            ),
+            row("Slideshow", &[("Gallery", "ToggleSlideshow")]),
+            row(
+                "Fullscreen",
+                &[
                     ("Stage", "ToggleFullscreen"),
                     ("Gallery", "ToggleFullscreen"),
                 ],
-            },
-            ShortcutRow {
-                label: "Star / unstar",
-                actions: &[("Gallery", "ToggleStar")],
-            },
-            ShortcutRow {
-                label: "Rename",
-                actions: &[("Gallery", "RenameFocused")],
-            },
-            ShortcutRow {
-                label: "Reveal in Finder",
-                actions: &[("Gallery", "RevealInFinder")],
-            },
-            ShortcutRow {
-                label: "Copy path",
-                actions: &[("Gallery", "CopyPath")],
-            },
+            ),
+            row("Star / unstar", &[("Gallery", "ToggleStar")]),
+            row("Rename", &[("Gallery", "RenameFocused")]),
+            row("Reveal in Finder", &[("Gallery", "RevealInFinder")]),
+            row("Copy path", &[("Gallery", "CopyPath")]),
         ],
     },
     ShortcutGroup {
         title: "Video",
         rows: &[
-            ShortcutRow {
-                label: "Play / pause",
-                actions: &[("Gallery", "NextItem"), ("Video", "VideoTogglePlayback")],
-            },
-            ShortcutRow {
-                label: "Previous / next item",
-                actions: &[("Video", "MoveLeft"), ("Video", "MoveRight")],
-            },
-            ShortcutRow {
-                label: "Back / forward 5 s",
-                actions: &[("Video", "VideoSeekBack"), ("Video", "VideoSeekForward")],
-            },
-            ShortcutRow {
-                label: "Back / forward 10 s",
-                actions: &[
+            row(
+                "Play / pause",
+                &[("Gallery", "NextItem"), ("Video", "VideoTogglePlayback")],
+            ),
+            row(
+                "Previous / next item",
+                &[("Video", "MoveLeft"), ("Video", "MoveRight")],
+            ),
+            row(
+                "Back / forward 5 s",
+                &[("Video", "VideoSeekBack"), ("Video", "VideoSeekForward")],
+            ),
+            row(
+                "Back / forward 10 s",
+                &[
                     ("Video", "VideoSeekBack10"),
                     ("Video", "VideoSeekForward10"),
                 ],
-            },
-            ShortcutRow {
-                label: "Prev / next frame",
-                actions: &[("Video", "VideoFrameBack"), ("Video", "VideoFrameForward")],
-            },
-            ShortcutRow {
-                label: "Slower / faster",
-                actions: &[("Video", "VideoSpeedDown"), ("Video", "VideoSpeedUp")],
-            },
-            ShortcutRow {
-                label: "Start / end of clip",
-                actions: &[("Video", "VideoSeekStart"), ("Video", "VideoSeekEnd")],
-            },
-            ShortcutRow {
-                label: "Volume up / down",
-                actions: &[("Gallery", "MoveUp"), ("Gallery", "MoveDown")],
-            },
-            ShortcutRow {
-                label: "Mute",
-                actions: &[("Video", "VideoMute")],
-            },
-            ShortcutRow {
-                label: "Loop",
-                actions: &[("Video", "VideoToggleLoop")],
-            },
-            ShortcutRow {
-                label: "Hide / show controls",
-                actions: &[("Video", "VideoToggleChrome")],
-            },
-            ShortcutRow {
-                label: "Fullscreen",
-                actions: &[("Video", "ToggleFullscreen")],
-            },
-            ShortcutRow {
-                label: "Back to grid",
-                actions: &[("Gallery", "CloseViewer")],
-            },
+            ),
+            row(
+                "Prev / next frame",
+                &[("Video", "VideoFrameBack"), ("Video", "VideoFrameForward")],
+            ),
+            row(
+                "Slower / faster",
+                &[("Video", "VideoSpeedDown"), ("Video", "VideoSpeedUp")],
+            ),
+            row(
+                "Start / end of clip",
+                &[("Video", "VideoSeekStart"), ("Video", "VideoSeekEnd")],
+            ),
+            row(
+                "Volume up / down",
+                &[("Gallery", "MoveUp"), ("Gallery", "MoveDown")],
+            ),
+            row("Mute", &[("Video", "VideoMute")]),
+            row("Loop", &[("Video", "VideoToggleLoop")]),
+            row("Hide / show controls", &[("Video", "VideoToggleChrome")]),
+            row("Fullscreen", &[("Video", "ToggleFullscreen")]),
+            row("Back to grid", &[("Gallery", "CloseViewer")]),
         ],
     },
 ];
@@ -241,6 +200,11 @@ fn resolve_row(row: &ShortcutRow, lookup: impl Fn(&str, &str) -> Vec<String>) ->
                     caps.push(key);
                 }
             }
+        }
+    }
+    for &label in row.extra {
+        if !caps.iter().any(|c| c == label) {
+            caps.push(label.to_string());
         }
     }
     caps

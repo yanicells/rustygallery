@@ -199,6 +199,7 @@ pub struct Gallery {
     grid_columns: usize,
     grid_row_height: f32,
     tile_size: f32,
+    grid_pinch: density::PinchAccumulator,
     focused: Option<usize>,
     checked: BTreeSet<usize>,
     anchor: Option<usize>,
@@ -279,6 +280,7 @@ impl Gallery {
             grid_columns: 0,
             grid_row_height: 0.0,
             tile_size,
+            grid_pinch: density::PinchAccumulator::default(),
             focused: None,
             checked: BTreeSet::new(),
             anchor: None,
@@ -997,6 +999,53 @@ impl Gallery {
             }
         })
         .detach();
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn on_pinch(
+        &mut self,
+        event: crate::app::pinch::PinchEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shortcuts_open
+            || self.about_open
+            || self.search_open
+            || self.name_kind.is_some()
+            || self.collision.is_some()
+            || self.context.is_some()
+            || self.browse.menu.is_some()
+        {
+            self.grid_pinch.reset();
+            return;
+        }
+        if self.selected.is_some() {
+            self.grid_pinch.reset();
+            match event {
+                crate::app::pinch::PinchEvent::Magnify {
+                    delta,
+                    position,
+                    ended,
+                    ..
+                } => self.on_viewer_pinch(delta, ended, position, cx),
+                crate::app::pinch::PinchEvent::SmartMagnify { position } => {
+                    self.on_viewer_smart_magnify(position, cx);
+                }
+            }
+            return;
+        }
+        if let crate::app::pinch::PinchEvent::Magnify {
+            delta,
+            began,
+            ended,
+            ..
+        } = event
+        {
+            let steps = self.grid_pinch.feed(delta, began, ended);
+            for _ in 0..steps.unsigned_abs() {
+                self.step_grid_zoom(steps > 0, window, cx);
+            }
+        }
     }
 
     fn reset_zoom(&mut self, _: &ResetZoom, _: &mut Window, cx: &mut Context<Self>) {
