@@ -11,7 +11,7 @@ pub struct Prefs {
     pub saved: Vec<PathBuf>,
     pub flat_mode: bool,
     pub seen_open: bool,
-    pub density: String,
+    pub tile_size: f32,
     pub sort: String,
     pub sort_desc: bool,
     pub window: Option<(f32, f32, f32, f32)>,
@@ -39,7 +39,7 @@ impl Default for Prefs {
             saved: Vec::new(),
             flat_mode: false,
             seen_open: false,
-            density: "medium".into(),
+            tile_size: 160.0,
             sort: "name".into(),
             sort_desc: false,
             window: None,
@@ -110,7 +110,7 @@ impl Prefs {
                     "seen_open=1" => prefs.seen_open = true,
                     _ => {
                         if let Some(value) = line.strip_prefix("density=") {
-                            prefs.density = value.to_string();
+                            prefs.tile_size = parse_tile_size(value);
                         } else if let Some(value) = line.strip_prefix("sort=") {
                             prefs.sort = value.to_string();
                         } else if line == "sort_desc=1" {
@@ -205,9 +205,7 @@ impl Prefs {
         if self.seen_open {
             out.push_str("seen_open=1\n");
         }
-        out.push_str("density=");
-        out.push_str(&self.density);
-        out.push('\n');
+        out.push_str(&format!("density={}\n", self.tile_size));
         out.push_str("sort=");
         out.push_str(&self.sort);
         out.push('\n');
@@ -337,6 +335,19 @@ impl Prefs {
     }
 }
 
+fn parse_tile_size(value: &str) -> f32 {
+    match value {
+        "small" => 120.0,
+        "medium" => 160.0,
+        "large" => 248.0,
+        other => other
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map_or(160.0, |v| v.clamp(64.0, 4096.0)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -415,5 +426,22 @@ mod tests {
             Prefs::valid_window(12.0, 40.0, 1200.0, 800.0),
             Some((12.0, 40.0, 1200.0, 800.0))
         );
+    }
+
+    #[test]
+    fn tile_size_migrates_legacy_density_and_round_trips() {
+        assert_eq!(Prefs::parse("[flags]\ndensity=small\n").tile_size, 120.0);
+        assert_eq!(Prefs::parse("[flags]\ndensity=medium\n").tile_size, 160.0);
+        assert_eq!(Prefs::parse("[flags]\ndensity=large\n").tile_size, 248.0);
+        assert_eq!(Prefs::parse("[flags]\ndensity=bogus\n").tile_size, 160.0);
+        assert_eq!(Prefs::parse("[flags]\ndensity=NaN\n").tile_size, 160.0);
+        assert_eq!(Prefs::parse("[flags]\ndensity=20\n").tile_size, 64.0);
+
+        let prefs = Prefs {
+            tile_size: 215.5,
+            ..Prefs::default()
+        };
+        let restored = Prefs::parse(&prefs.serialize());
+        assert_eq!(restored.tile_size, 215.5);
     }
 }

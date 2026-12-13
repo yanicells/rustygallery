@@ -46,6 +46,7 @@ icons! {
     Help => "help",
     Image => "image",
     ImageBroken => "image-broken",
+    Minus => "minus",
     Package => "package",
     Pause => "pause",
     Pin => "pin",
@@ -93,7 +94,14 @@ mod tests {
 
     #[test]
     fn every_icon_is_embedded() {
-        for icon in [Icon::Folder, Icon::ChevronRight, Icon::StarFill, Icon::X] {
+        for icon in [
+            Icon::Folder,
+            Icon::ChevronRight,
+            Icon::Minus,
+            Icon::Plus,
+            Icon::StarFill,
+            Icon::X,
+        ] {
             assert!(embedded(icon.path()).is_some(), "{icon:?}");
         }
     }
