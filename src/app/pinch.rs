@@ -12,6 +12,7 @@ pub(crate) enum PinchEvent {
     Magnify {
         delta: f32,
         position: Point<Pixels>,
+        began: bool,
         ended: bool,
     },
     SmartMagnify {
@@ -58,6 +59,7 @@ pub(crate) fn install(handle: WindowHandle<Shell>, cx: &mut App) {
             delta: f32,
             x: f64,
             y: f64,
+            began: bool,
             ended: bool,
         },
         SmartMagnify {
@@ -79,6 +81,7 @@ pub(crate) fn install(handle: WindowHandle<Shell>, cx: &mut App) {
                         delta: ev.magnification() as f32,
                         x: loc.x,
                         y: loc.y,
+                        began: phase.contains(NSEventPhase::Began),
                         ended: phase.intersects(NSEventPhase::Ended | NSEventPhase::Cancelled),
                     });
                 }
@@ -109,9 +112,16 @@ pub(crate) fn install(handle: WindowHandle<Shell>, cx: &mut App) {
                 update_gallery(handle, cx, |gallery, window, cx| {
                     let height: f32 = window.viewport_size().height.into();
                     let event = match raw {
-                        RawPinch::Magnify { delta, x, y, ended } => PinchEvent::Magnify {
+                        RawPinch::Magnify {
+                            delta,
+                            x,
+                            y,
+                            began,
+                            ended,
+                        } => PinchEvent::Magnify {
                             delta,
                             position: appkit_to_gpui(x, y, height),
+                            began,
                             ended,
                         },
                         RawPinch::SmartMagnify { x, y } => PinchEvent::SmartMagnify {

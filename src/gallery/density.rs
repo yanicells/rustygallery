@@ -6,6 +6,47 @@ pub(crate) const PRESET_LARGE: f32 = 248.0;
 pub(crate) const DEFAULT_TILE: f32 = PRESET_MEDIUM;
 pub(crate) const MIN_TILE: f32 = 64.0;
 pub(crate) const MIN_COLS: usize = 2;
+const PINCH_STEP: f32 = 0.15;
+
+/// Accumulates trackpad magnify deltas into discrete grid zoom steps.
+#[derive(Default)]
+pub(crate) struct PinchAccumulator {
+    accum: f32,
+}
+
+impl PinchAccumulator {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn reset(&mut self) {
+        self.accum = 0.0;
+    }
+
+    /// Feed one magnify sample; returns signed zoom steps (+N zoom in, -N zoom out).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn feed(&mut self, delta: f32, began: bool, ended: bool) -> isize {
+        if began {
+            self.accum = 0.0;
+        }
+        let mut steps = 0;
+        if delta.is_finite() && delta != 0.0 {
+            if self.accum != 0.0 && self.accum.signum() != delta.signum() {
+                self.accum = 0.0;
+            }
+            self.accum += delta;
+            while self.accum >= PINCH_STEP {
+                self.accum -= PINCH_STEP;
+                steps += 1;
+            }
+            while self.accum <= -PINCH_STEP {
+                self.accum += PINCH_STEP;
+                steps -= 1;
+            }
+        }
+        if ended {
+            self.accum = 0.0;
+        }
+        steps
+    }
+}
 
 fn usable_width(content_width: f32) -> f32 {
     (content_width - PAD * 2.0).max(MIN_TILE)
@@ -102,5 +143,24 @@ mod tests {
         assert!(step_zoom(300.0, PRESET_LARGE, true).is_none());
         let out = step_zoom(300.0, PRESET_LARGE, false).expect("can zoom out to 2 cols");
         assert_eq!(layout(300.0, out).0, 2);
+    }
+
+    #[test]
+    fn pinch_accumulator_steps_reverses_and_resets() {
+        let mut acc = PinchAccumulator::default();
+        assert_eq!(acc.feed(0.06, true, false), 0);
+        assert_eq!(acc.feed(0.06, false, false), 0);
+        assert_eq!(acc.feed(0.06, false, false), 1); // 0.18 -> +1, remainder 0.03
+
+        // Direction change drops the positive remainder before accumulating negative.
+        assert_eq!(acc.feed(-0.10, false, false), 0);
+        assert_eq!(acc.feed(-0.06, false, false), -1); // -0.16 -> -1, remainder -0.01
+
+        // Gesture end clears any leftover remainder.
+        assert_eq!(acc.feed(-0.12, false, true), 0);
+        assert_eq!(acc.feed(-0.10, false, false), 0);
+
+        // Large single delta can trigger multiple steps.
+        assert_eq!(acc.feed(0.35, true, false), 2);
     }
 }
