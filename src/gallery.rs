@@ -853,6 +853,14 @@ impl Gallery {
         }
     }
 
+    pub(crate) fn can_grid_zoom_in(&self, window: &Window) -> bool {
+        density::step_zoom(self.content_width(window), self.tile_size, true).is_some()
+    }
+
+    pub(crate) fn can_grid_zoom_out(&self, window: &Window) -> bool {
+        density::step_zoom(self.content_width(window), self.tile_size, false).is_some()
+    }
+
     pub(crate) fn step_grid_zoom(
         &mut self,
         zoom_in: bool,

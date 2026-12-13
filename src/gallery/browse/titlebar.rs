@@ -3,7 +3,10 @@
 
 use gpui::{div, prelude::*, px, rgba, AnyElement, Context, MouseButton, MouseDownEvent, Window};
 
-use crate::gallery::{Filter, Gallery, HistoryBack, HistoryForward, ToggleSearch, ToggleSidebar};
+use crate::gallery::{
+    Filter, Gallery, GridZoomIn, GridZoomOut, HistoryBack, HistoryForward, ToggleSearch,
+    ToggleSidebar,
+};
 use crate::media::{Entry, FolderCount, MediaKind};
 use crate::ui::{icon, icon_button, text_tooltip, Icon, Theme, TITLEBAR_H};
 
@@ -50,9 +53,11 @@ impl Gallery {
         let label = (!self.loading && !first_launch)
             .then(|| count_label(self.own_count(), has_subfolders, self.filter, shown));
         let lead = if sidebar_shown { 10. } else { LIGHTS_W + 32. };
-        // Back/forward, the 8 pt spacer, trailing padding and the row's gaps.
+        // Back/forward, the 8 pt spacer, zoom buttons (2×28 + 2 gap), trailing
+        // padding and the row's gaps.
         let (sort, sort_width) = self.sort_button(window, cx);
-        let fixed = lead + 2. * 28. + 8. + 12. + 7. * 6. + sort_width;
+        let zoom_width = 2. * 28. + 2.;
+        let fixed = lead + 2. * 28. + 8. + 12. + 8. * 6. + zoom_width + sort_width;
         let room = f32::from(window.viewport_size().width)
             - self.sidebar_width(window)
             - fixed
@@ -133,8 +138,42 @@ impl Gallery {
                     } else {
                         self.render_search_entry(cx)
                     })
+                    .child(self.render_zoom_buttons(window, cx))
                     .child(sort)
             })
+    }
+
+    fn render_zoom_buttons(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.))
+            .child(
+                icon_button(
+                    "grid-zoom-out",
+                    Icon::Minus,
+                    self.can_grid_zoom_out(window),
+                    "Zoom Out ⌘-",
+                )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.grid_zoom_out(&GridZoomOut, window, cx)),
+                ),
+            )
+            .child(
+                icon_button(
+                    "grid-zoom-in",
+                    Icon::Plus,
+                    self.can_grid_zoom_in(window),
+                    "Zoom In ⌘+",
+                )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.grid_zoom_in(&GridZoomIn, window, cx)),
+                ),
+            )
+            .into_any_element()
     }
 
     /// The filter chips; `icon_only` drops the labels of chips with a glyph

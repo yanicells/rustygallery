@@ -65,6 +65,14 @@ const GROUPS: &[ShortcutGroup] = &[
                 actions: &[("Gallery", "FilterFavorites")],
             },
             ShortcutRow {
+                label: "Grid size",
+                actions: &[
+                    ("Browse", "GridZoomIn"),
+                    ("Browse", "GridZoomOut"),
+                    ("Browse", "GridZoomReset"),
+                ],
+            },
+            ShortcutRow {
                 label: "Tile size",
                 actions: &[
                     ("Gallery", "DensitySmall"),

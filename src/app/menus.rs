@@ -9,11 +9,11 @@ use super::{CloseWindow, Hide, Show};
 use crate::gallery::{
     About, CopyPath, CopySelection, CopyTo, CutSelection, CycleSort, CycleTheme, DensityLarge,
     DensityMedium, DensitySmall, Duplicate, FilterAll, FilterFavorites, FilterImages, FilterVideos,
-    Gallery, GoUp, HistoryBack, HistoryForward, MoveTo, MoveToTrash, NewFolder, OpenFolder,
-    PasteSelection, Quit, RenameFocused, ResetZoom, RevealInFinder, RotateLeft, RotateRight,
-    SelectAll, ToggleFlat, ToggleFullscreen, ToggleSaved, ToggleSearch, ToggleShortcuts,
-    ToggleSidebar, ToggleSlideshow, ToggleSortDir, ToggleStar, ToggleVideoPref, Undo, ViewActual,
-    ViewFill, ViewFit,
+    Gallery, GoUp, GridZoomIn, GridZoomOut, GridZoomReset, HistoryBack, HistoryForward, MoveTo,
+    MoveToTrash, NewFolder, OpenFolder, PasteSelection, Quit, RenameFocused, ResetZoom,
+    RevealInFinder, RotateLeft, RotateRight, SelectAll, ToggleFlat, ToggleFullscreen, ToggleSaved,
+    ToggleSearch, ToggleShortcuts, ToggleSidebar, ToggleSlideshow, ToggleSortDir, ToggleStar,
+    ToggleVideoPref, Undo, ViewActual, ViewFill, ViewFit,
 };
 
 #[derive(Clone, PartialEq, Action)]
@@ -127,6 +127,10 @@ fn set_menus(saved: &[PathBuf], recents: &[PathBuf], cx: &App) {
                 MenuItem::action("Toggle Sidebar", ToggleSidebar),
                 MenuItem::separator(),
                 MenuItem::action("Folders / Flat", ToggleFlat),
+                MenuItem::separator(),
+                MenuItem::action("Zoom In", GridZoomIn),
+                MenuItem::action("Zoom Out", GridZoomOut),
+                MenuItem::action("Default Size", GridZoomReset),
                 MenuItem::separator(),
                 MenuItem::action("Density Small", DensitySmall),
                 MenuItem::action("Density Medium", DensityMedium),
